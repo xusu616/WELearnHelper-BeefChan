@@ -2,7 +2,9 @@ import type { Answer, CourseReading } from "./course";
 import { listModels, normalizeBase, PROVIDER_KEY, suggestAnswers } from "./provider";
 import type { Provider } from "./provider";
 
-const tabId = Number(new URL(location.href).searchParams.get("tab"));
+const parameters = new URL(location.href).searchParams;
+const tabId = Number(parameters.get("tab"));
+if (parameters.get("embedded") === "1") document.body.classList.add("embedded");
 const form = document.querySelector<HTMLFormElement>("#provider")!;
 const base = document.querySelector<HTMLInputElement>("#base")!;
 const key = document.querySelector<HTMLInputElement>("#key")!;
@@ -11,7 +13,6 @@ const fetchModels = document.querySelector<HTMLButtonElement>("#load-models")!;
 const model = document.querySelector<HTMLSelectElement>("#model")!;
 const read = document.querySelector<HTMLButtonElement>("#read")!;
 const ask = document.querySelector<HTMLButtonElement>("#ask")!;
-const apply = document.querySelector<HTMLButtonElement>("#apply")!;
 const advanceEmpty = document.querySelector<HTMLInputElement>("#advance-empty")!;
 const next = document.querySelector<HTMLButtonElement>("#next")!;
 const results = document.querySelector<HTMLDivElement>("#results")!;
@@ -29,8 +30,7 @@ function showStatus(message: string, error = false): void {
 
 function updateActions(): void {
     read.disabled = tabId <= 0 || !Number.isInteger(tabId);
-    ask.disabled = !saved?.enabled.includes(model.value) || !reading?.questions.some((question) => !question.filled);
-    apply.disabled = answers.length === 0;
+    ask.disabled = !saved?.enabled.includes(model.value);
     next.hidden = reading?.canAdvance !== true;
 }
 
@@ -154,23 +154,27 @@ read.addEventListener("click", () => void run(async () => {
 }));
 
 ask.addEventListener("click", () => void run(async () => {
-    if (!reading || !saved) return;
+    if (!saved) return;
     answers = [];
+    reading = undefined;
     renderReading();
-    showStatus("正在生成参考答案…");
-    answers = await suggestAnswers({ ...saved, model: model.value }, reading);
-    renderReading();
-    showStatus("请核对答案，再选择是否填入课件。");
-}));
-
-apply.addEventListener("click", () => void run(async () => {
-    const count = await interact<number>({ type: "welearn-ai-fill", reading, answers });
-    answers = [];
+    showStatus("正在读取当前课件页…");
     reading = await interact<CourseReading>({ type: "welearn-ai-read" });
     renderReading();
-    showStatus("已填入 " + count + " 道题。请回到课件检查并提交。");
+    if (reading.canAdvance) {
+        await interact({ type: "welearn-ai-next", pageId: reading.pageId });
+        showStatus("当前页无作答控件，已进入下节。");
+        return;
+    }
+    if (!reading.questions.length) throw new Error("当前页没有已适配的长文本题。");
+    if (reading.questions.some((question) => !question.filled)) {
+        showStatus("正在生成答案…");
+        answers = await suggestAnswers({ ...saved, model: model.value }, reading);
+        renderReading();
+    }
+    const count = await interact<number>({ type: "welearn-ai-complete", reading, answers });
+    showStatus("已填入 " + count + " 道题并点击下节。");
 }));
-
 next.addEventListener("click", () => void run(async () => {
     await interact({ type: "welearn-ai-next", pageId: reading?.pageId });
     reading = undefined;
@@ -181,10 +185,20 @@ next.addEventListener("click", () => void run(async () => {
 
 void run(async () => {
     saved = (await chrome.storage.local.get(PROVIDER_KEY))[PROVIDER_KEY] as Provider | undefined;
-    if (!saved) return;
+    if (!saved) { document.querySelector<HTMLDetailsElement>("#model-settings")!.open = true; return; }
     base.value = saved.base;
     key.value = saved.key;
     catalog = { base: saved.base, key: saved.key, models: saved.available };
     renderModels(saved.available, saved.enabled);
     renderActiveModels(saved);
 });
+
+if (parameters.get("embedded") === "1") {
+    const main = document.querySelector("main")!;
+    const reportSize = () => {
+        window.parent.postMessage({ type: "welearn-ai-height", height: Math.ceil(main.getBoundingClientRect().height) },
+            "https://centercourseware.sflep.com");
+    };
+    new ResizeObserver(reportSize).observe(main);
+    reportSize();
+}

@@ -32,7 +32,7 @@ function rendered(element: HTMLElement): boolean {
         !element.closest('[hidden],[aria-hidden="true"],[inert]');
 }
 
-function activePage(document: Document): HTMLElement {
+function findActivePage(document: Document): HTMLElement | undefined {
     const pages = Array.from(document.querySelectorAll<HTMLElement>(
         '[data-controltype="pagecontrol"] > ul > li[data-controltype="page"][data-id]',
     ));
@@ -43,9 +43,38 @@ function activePage(document: Document): HTMLElement {
         return rendered(page) && rect.left <= 1 && rect.right >= width - 1;
     });
     if (document.readyState !== "complete" || width <= 0 || visible.length !== 1) {
-        throw new Error("课件尚未定位到唯一的当前页，请等切页完成再读取。");
+        return undefined;
     }
     return visible[0];
+}
+
+function activePage(document: Document): HTMLElement {
+    const page = findActivePage(document);
+    if (!page) throw new Error("课件尚未定位到唯一的当前页，请等切页完成再读取。");
+    return page;
+}
+
+function readingPage(page: HTMLElement): boolean {
+    const entries = Array.from(page.querySelectorAll<HTMLElement>(".wordslist > [data-controltype=gotoembeddedpage]"));
+    const article = Array.from(page.querySelectorAll<HTMLElement>("article.textjustify"))
+        .some((element) => rendered(element) && Boolean(element.querySelector(".text_writer")));
+    const supportedControls = new Set(["group", "audio", "playmedia", "embeddedpagecontrol",
+        "gotoembeddedpage", "showdialog", "container", "openclose", "mirrorcmd"]);
+    const interactive = Array.from(page.querySelectorAll<HTMLElement>(
+        "input:not([type=hidden]),textarea,select,[contenteditable=true],[data-controltype]",
+    )).some((element) => rendered(element) &&
+        (!element.dataset.controltype || !supportedControls.has(element.dataset.controltype)));
+    return (entries.some(rendered) || article) && !interactive;
+}
+
+export function skipReadingPage(document: Document, previousPage?: string): string | undefined {
+    const page = findActivePage(document);
+    if (!page || page.dataset.id === previousPage || !readingPage(page)) return;
+    const next = nextControl(document);
+    if (!next) return;
+    const id = page.dataset.id!;
+    next.click();
+    return id;
 }
 
 function nextControl(document: Document): HTMLElement | undefined {
@@ -87,7 +116,7 @@ export function readCourse(document: Document): CourseReading {
             !["group", "video", "audio", "toggle", "showdialog", "none"].includes(type ?? ""));
     });
     return { pageId: page.dataset.id!, context, questions: fields,
-        canAdvance: fields.length === 0 && !interactive && Boolean(nextControl(document)) };
+        canAdvance: fields.length === 0 && (!interactive || readingPage(page)) && Boolean(nextControl(document)) };
 }
 
 export function advanceEmptyPage(document: Document, expectedPage: string): void {
@@ -121,4 +150,22 @@ export function fillCourse(document: Document, expected: CourseReading, answers:
         field.dispatchEvent(new Event("change", { bubbles: true }));
     }
     return writes.length;
+}
+
+export function fillAndAdvance(document: Document, expected: CourseReading, answers: Answer[]): number {
+    const next = nextControl(document);
+    if (!next) throw new Error("当前课件的下节按钮不可用。");
+    const pending = expected.questions.filter((question) => !question.filled);
+    if (!expected.questions.length || answers.length !== pending.length ||
+        pending.some((question) => answers.filter((answer) => answer.id === question.id).length !== 1)) {
+        throw new Error("答案与当前页的空白题不一致。");
+    }
+    const count = fillCourse(document, expected, answers);
+    const reading = readCourse(document);
+    if (reading.pageId !== expected.pageId || reading.questions.some((question) => !question.filled) ||
+        nextControl(document) !== next) {
+        throw new Error("填写后课件状态已变化，请重新读取。");
+    }
+    next.click();
+    return count;
 }

@@ -1,10 +1,16 @@
-import { isInterculturalCourse } from "../../../ai/course";
+import { isInterculturalCourse, skipReadingPage } from "../../../ai/course";
 import logger from "@/src/utils/logger";
 import { store } from "@store";
 import { determineCourseType, initialCourseCatalog } from "./main";
 
 if (process.env.CRX && isInterculturalCourse(new URL(location.href))) {
     logger.info({ content: "本课件的长文本题可在「AI 答题」中读取。" });
+    let skippedReading: string | undefined;
+    setInterval(() => {
+        if (!store.userSettings.autoSolve) return;
+        const skipped = skipReadingPage(document, skippedReading);
+        if (skipped) skippedReading = skipped;
+    }, 500);
 } else if (location.href.includes("centercourseware.sflep.com")) {
     let bufferUrl = "";
     let solvingUrl = "";

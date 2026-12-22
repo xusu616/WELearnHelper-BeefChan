@@ -24,3 +24,9 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 #results article { margin-top: 10px; border: 1px solid #dce7ed; border-left: 3px solid #087f8c; border-radius: 9px; padding: 10px 12px; overflow-wrap: anywhere; }
 #results p { margin: 4px 0 0; white-space: pre-wrap; }
 label.check { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+details { padding: 14px 18px; margin-bottom: 14px; border: 1px solid #d8e4eb; border-radius: 15px; background: white; }
+summary { font-weight: 600; cursor: pointer; }
+details[open] summary { margin-bottom: 12px; }
+body.embedded main { width: auto; margin: 0; padding: 12px; }
+body.embedded h1 { display: none; }
+body.embedded section, body.embedded details { border-radius: 10px; }

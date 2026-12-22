@@ -35,7 +35,7 @@
     "web_accessible_resources": [
         {
             "resources": [
-                "index.js"
+                "index.js", "ai.html", "ai.js", "ai.css"
             ],
             "matches": [
                 "<all_urls>"

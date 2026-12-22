@@ -4,6 +4,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ConfigPanel } from "./Config";
 import { FloatingBall } from "./Floating";
 import { LogPanel } from "./Log";
+import { AiPanel } from "./AiPanel";
 
 export const theme: Theme = {
     colors: {
@@ -81,6 +82,7 @@ export default function App() {
             <ThemeProvider theme={theme}>
                 <ErrorBoundary>
                     <LogPanel />
+                    <AiPanel />
                     <ConfigPanel />
                     <FloatingBall />
                 </ErrorBoundary>
