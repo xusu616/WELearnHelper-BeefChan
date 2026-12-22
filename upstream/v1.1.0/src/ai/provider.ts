@@ -58,7 +58,7 @@ export async function suggestAnswers(
     if (!questions.length || !provider.enabled.includes(provider.model)) {
         throw new Error("请先勾选模型，并读取包含未答题目的课件页。");
     }
-    if (!reading.context) throw new Error("当前页没有显示文字材料，请展开课件中的 Script 后重新读取。");
+    if (!reading.context) throw new Error("当前页没有可读取的课件文字材料。");
     const input = JSON.stringify({ transcript: reading.context, questions });
     if (input.length > 30000) throw new Error("课件文字过长，请从当前页手动选取材料。");
     const result = await request(provider, "chat/completions", {

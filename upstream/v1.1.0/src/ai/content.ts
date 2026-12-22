@@ -4,7 +4,7 @@ if (isInterculturalCourse(new URL(location.href))) {
     const extensionPage = chrome.runtime.getURL("ai.html");
 
     document.addEventListener("click", (event) => {
-        if (event.isTrusted && event.target instanceof Element &&
+        if (event.target instanceof Element &&
             event.target.closest("#eocs-helper #welearn-open-ai")) {
             void chrome.runtime.sendMessage({ type: "welearn-open-ai" });
         }

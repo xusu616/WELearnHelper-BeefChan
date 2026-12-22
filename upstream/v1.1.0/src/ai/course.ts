@@ -74,8 +74,8 @@ export function readCourse(document: Document): CourseReading {
 
     const context = [...new Set(inputs.map((question) => question.closest<HTMLElement>(".block_content")))]
         .flatMap((block) => block ? Array.from(block.querySelectorAll<HTMLElement>(".script_content")) : [])
-        .filter(rendered)
-        .map((script) => script.innerText.replace(/[^\S\n]+/g, " ").replace(/^ +| +$/gm, "").trim())
+        // Script is a collapsible transcript attached to this question block.
+        .map((script) => (script.textContent ?? "").replace(/\s+/g, " ").trim())
         .filter((text) => /[A-Za-z]/.test(text))
         .join("\n\n");
     // Limit next-step detection to an explicitly rendered lesson with no answer widgets.

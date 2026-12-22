@@ -15,7 +15,7 @@ function fixture({ question = true, unknown = false } = {}) {
         getClientRects: () => [{}],
         ownerDocument: { defaultView: frame },
     };
-    const transcript = { ...rendered, innerText: "A short transcript." };
+    const transcript = { textContent: "A short transcript.", getClientRects: () => [] };
     const block = { querySelectorAll: () => [transcript] };
     const textarea = {
         ...rendered, value: "", disabled: false, readOnly: false,
