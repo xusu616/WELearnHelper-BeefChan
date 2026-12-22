@@ -8,7 +8,7 @@
     "scripts": {
         "dev": "vite --config ./build/vite.userscript.ts",
         "build:js": "tsc && vite build --config ./build/vite.userscript.ts",
-        "build:crx": "tsc && vite build --config ./build/vite.extension.index.ts --emptyOutDir && vite build --config ./build/vite.extension.inject.ts && vite build --config ./build/vite.extension.content.ts && vite build --config ./build/vite.extension.background.ts",
+        "build:crx": "tsc && vite build --config ./build/vite.extension.index.ts --emptyOutDir && vite build --config ./build/vite.extension.inject.ts && vite build --config ./build/vite.extension.content.ts && vite build --config ./build/vite.extension.background.ts && vite build --config ./build/vite.extension.ai.ts",
         "package": "node scripts/package-extension.mjs",
         "preview": "vite preview"
     },

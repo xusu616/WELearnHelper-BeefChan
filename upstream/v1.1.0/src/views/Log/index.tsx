@@ -11,6 +11,7 @@ import Info from "@icon-park/react/es/icons/Info";
 import SettingTwo from "@icon-park/react/es/icons/SettingTwo";
 import { animated, config, useSpring } from "@react-spring/web";
 
+import { isInterculturalCourse } from "../../ai/course";
 import metadata from "../../../metadata.json";
 import { store, useStore } from "../../store";
 import { MenuBar } from "../components/MenuBar";
@@ -253,6 +254,11 @@ export function LogPanel() {
                             flexShrink: 0,
                         }}
                     >
+                        {process.env.CRX && isInterculturalCourse(new URL(location.href)) && (
+                            <MenuButton id="welearn-open-ai" type="button" style={{ width: "auto", padding: "0 8px", fontSize: 12 }}>
+                                AI 答题
+                            </MenuButton>
+                        )}
                         <PopOver
                             key="about"
                             content={<About />}

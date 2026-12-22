@@ -1,3 +1,4 @@
+import { isInterculturalCourse } from "../../../ai/course";
 import { RequestMessagePayload } from "../request/types";
 import { IExtensionMessage } from "./types";
 
@@ -43,7 +44,23 @@ async function handleContentMessage(
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message?.type === "welearn-open-ai" && sender.id === chrome.runtime.id &&
+        sender.tab?.id !== undefined && sender.url && isInterculturalCourse(new URL(sender.url))) {
+        openAiPage(sender.tab.id);
+        sendResponse();
+        return;
+    }
+    if (message?.extensionName !== "eocs-helper" || message.type !== "request") return;
     handleContentMessage(message, sender, sendResponse);
 
     return true;
+});
+
+function openAiPage(tabId: number): void {
+    void chrome.tabs.create({ url: chrome.runtime.getURL("ai.html?tab=" + tabId) });
+}
+
+void chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+chrome.action.onClicked.addListener((tab) => {
+    if (tab.id !== undefined) openAiPage(tab.id);
 });

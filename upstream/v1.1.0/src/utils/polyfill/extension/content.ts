@@ -1,3 +1,4 @@
+import "../../../ai/content";
 import { RequestMessagePayload } from "../request/types";
 import { IExtensionMessage } from "./types";
 

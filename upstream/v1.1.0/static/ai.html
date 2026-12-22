@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>AI 答题 · WELearn 学习助手</title>
+    <link rel="stylesheet" href="ai.css">
+    <script src="ai.js" defer></script>
+</head>
+<body>
+    <main>
+        <h1>AI 答题</h1>
+        <section aria-labelledby="settings">
+            <h2 id="settings">模型设置</h2>
+            <form id="provider">
+                <label>接口地址 <input id="base" type="url" required placeholder="https://example.com/v1"></label>
+                <label>API Key <input id="key" type="password" autocomplete="off"></label>
+                <button id="load-models" type="button">读取模型</button>
+                <div id="models" role="group" aria-label="可用模型"></div>
+                <button type="submit">保存模型</button>
+            </form>
+        </section>
+        <section aria-labelledby="course">
+            <h2 id="course">当前课件</h2>
+            <label>模型 <select id="model"></select></label>
+            <div class="actions">
+                <button id="read" type="button" disabled>读取当前页</button>
+                <button id="ask" class="primary" type="button" disabled>生成参考答案</button>
+                <button id="apply" type="button" disabled>填入空白题</button>
+                <button id="next" type="button" hidden>下节</button>
+            </div>
+            <label class="check"><input id="advance-empty" type="checkbox">无题时自动进入下节</label>
+            <p id="status" role="status"></p>
+            <div id="results"></div>
+        </section>
+    </main>
+</body>
+</html>

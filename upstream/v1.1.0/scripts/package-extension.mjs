@@ -27,13 +27,17 @@ const manifest = {
         extension_pages:
             "default-src 'self'; " +
             "script-src 'self'; " +
-            `connect-src ${project.connect.map((host) => `http://${host}`).join(" ")};`,
+            `connect-src https: http://localhost:* http://127.0.0.1:* ${project.connect.map((host) => `http://${host}`).join(" ")};`,
     },
 };
 manifest.content_scripts[0].matches = project.matches;
 
 fs.writeFileSync(path.join(dist, "manifest.json"), JSON.stringify(manifest, null, 4) + "\n", "utf8");
 fs.copyFileSync(path.join(root, "static", "welearn.png"), path.join(dist, "icon.png"));
+
+for (const file of ["ai.html", "ai.css"]) {
+    fs.copyFileSync(path.join(root, "static", file), path.join(dist, file));
+}
 
 const out = process.argv[2] || `WELearnHelper-${project.version}-ts.zip`;
 const abs = path.resolve(root, out);

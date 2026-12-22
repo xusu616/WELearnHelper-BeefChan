@@ -1,8 +1,11 @@
+import { isInterculturalCourse } from "../../../ai/course";
 import logger from "@/src/utils/logger";
 import { store } from "@store";
 import { determineCourseType, initialCourseCatalog } from "./main";
 
-if (location.href.includes("centercourseware.sflep.com")) {
+if (process.env.CRX && isInterculturalCourse(new URL(location.href))) {
+    logger.info({ content: "本课件的长文本题可在「AI 答题」中读取。" });
+} else if (location.href.includes("centercourseware.sflep.com")) {
     let bufferUrl = "";
     let solvingUrl = "";
     let solvedUrl = "";
