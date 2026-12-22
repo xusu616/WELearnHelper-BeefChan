@@ -2,21 +2,6 @@ import isEqual from "lodash/isEqual";
 
 import { ExtensionMessageCallback, ExtensionMessageType, IExtensionMessage } from "./types";
 
-function injectJs(source: string) {
-    const parent = document;
-
-    const scriptElement = parent.createElement("script");
-    scriptElement.setAttribute("type", "text/javascript");
-    scriptElement.src = source;
-    scriptElement.className = "injected-js";
-
-    parent.documentElement.appendChild(scriptElement);
-
-    return scriptElement;
-}
-
-injectJs(chrome.runtime?.getURL("index.js"));
-
 const EXTENSION_NAME = "eocs-helper";
 
 /**
