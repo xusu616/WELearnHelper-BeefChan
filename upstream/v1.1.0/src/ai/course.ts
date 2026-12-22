@@ -240,20 +240,34 @@ function submitted(info: HTMLElement): boolean {
     return /(?:已提交|提交成功|答题正确率\s*[：:]\s*\d|提交次数\s*[：:]\s*[1-9])/.test(text) && !/(?:未提交|失败)/.test(text);
 }
 
-function waitForSubmission(page: HTMLElement, info: HTMLElement): Promise<void> {
+function waitForSubmission(page: HTMLElement, info: HTMLElement, confirmation: string | undefined): Promise<void> {
     if (submitted(info)) return Promise.resolve();
+    const document = page.ownerDocument;
+    const confirmationOpen = () => Boolean(confirmation && Array.from(document.querySelectorAll<HTMLElement>(
+        ".layui-layer-dialog .layui-layer-content",
+    )).some((dialog) => rendered(dialog) && dialog.textContent?.trim() === confirmation.trim()));
+
     return new Promise((resolve, reject) => {
-        const observer = new MutationObserver(() => {
-            if (!page.contains(info) || !submitted(info)) return;
-            clearTimeout(timer);
-            observer.disconnect();
-            resolve();
-        });
-        const timer = setTimeout(() => {
-            observer.disconnect();
-            reject(new Error("尚未确认课件已保存答案，已停留在当前节。"));
-        }, 10000);
-        observer.observe(info, { childList: true, subtree: true, characterData: true });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const observer = new MutationObserver(check);
+        function check() {
+            if (page.contains(info) && submitted(info)) {
+                clearTimeout(timer);
+                observer.disconnect();
+                resolve();
+            } else if (confirmationOpen()) {
+                clearTimeout(timer);
+                timer = undefined;
+            } else if (timer === undefined) {
+                timer = setTimeout(() => {
+                    observer.disconnect();
+                    reject(new Error("尚未确认课件已保存答案，已停留在当前节。"));
+                }, 10000);
+            }
+        }
+        observer.observe(document.body, { childList: true, subtree: true, characterData: true,
+            attributes: true, attributeFilter: ["style", "class", "hidden"] });
+        check();
     });
 }
 
@@ -287,7 +301,7 @@ export async function fillAndAdvance(document: Document, expected: CourseReading
     }
     if (submit && !alreadySubmitted) {
         submit.click();
-        await waitForSubmission(page, receipt);
+        await waitForSubmission(page, receipt, submit.dataset.confirm);
     }
     if (activePage(document) !== page || nextControl(document) !== next) {
         throw new Error("课件已切换，请重新读取。");

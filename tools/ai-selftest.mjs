@@ -53,7 +53,7 @@ function fixture({ question = true, unknown = false, vocabulary = false, article
     };
     const offscreen = { ...page, getBoundingClientRect: () => ({ left: 800, right: 1600 }) };
     const receipt = { textContent: "尚未提交。" };
-    const submitButton = { ...rendered, matches: () => false, click: () => {
+    const submitButton = { ...rendered, dataset: {}, matches: () => false, click: () => {
         clicks.push("submit");
         if (accept) receipt.textContent = "首次答题正确率：100%";
     } };
