@@ -149,8 +149,8 @@ read.addEventListener("click", () => void run(async () => {
         return;
     }
     renderReading();
-    showStatus(reading.questions.length ? "已读取 " + reading.questions.length + " 道长文本题。"
-        : reading.canAdvance ? "当前页无作答控件，可以进入下节。" : "当前页没有已适配的长文本题。");
+    showStatus(reading.questions.length ? "已读取 " + reading.questions.length + " 道题。"
+        : reading.canAdvance ? "当前页无作答控件，可以进入下节。" : "当前页没有已适配的题目。");
 }));
 
 ask.addEventListener("click", () => void run(async () => {
@@ -166,14 +166,15 @@ ask.addEventListener("click", () => void run(async () => {
         showStatus("当前页无作答控件，已进入下节。");
         return;
     }
-    if (!reading.questions.length) throw new Error("当前页没有已适配的长文本题。");
+    if (!reading.questions.length) throw new Error("当前页没有已适配的题目。");
     if (reading.questions.some((question) => !question.filled)) {
         showStatus("正在生成答案…");
         answers = await suggestAnswers({ ...saved, model: model.value }, reading);
         renderReading();
     }
+    showStatus("正在填入答案并等待课件保存…");
     const count = await interact<number>({ type: "welearn-ai-complete", reading, answers });
-    showStatus("已填入 " + count + " 道题并点击下节。");
+    showStatus("已处理 " + count + " 道空白题并点击下节。");
 }));
 next.addEventListener("click", () => void run(async () => {
     await interact({ type: "welearn-ai-next", pageId: reading?.pageId });

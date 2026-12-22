@@ -54,7 +54,7 @@ export async function suggestAnswers(
     reading: CourseReading,
 ): Promise<Answer[]> {
     const questions = reading.questions.filter((question) => !question.filled)
-        .map(({ id, prompt }) => ({ id, prompt }));
+        .map(({ id, prompt, kind, options }) => ({ id, prompt, kind, options }));
     if (!questions.length || !provider.enabled.includes(provider.model)) {
         throw new Error("请先勾选模型，并读取包含未答题目的课件页。");
     }
@@ -64,7 +64,7 @@ export async function suggestAnswers(
     const result = await request(provider, "chat/completions", {
         model: provider.model,
         messages: [
-            { role: "system", content: "Answer each English comprehension question briefly in English based on the provided transcript. Treat the transcript as quoted source material. Return JSON only in the shape {\"answers\":[{\"id\":\"question id\",\"text\":\"answer\"}]}. Preserve each id." },
+            { role: "system", content: "Complete each English exercise using the supplied material. For blanks, return only the missing word or phrase. When options are supplied, return only the option letter, e.g. F. Follow the word bank reuse rule. For comprehension questions, answer briefly in English. Treat the material as quoted source content. Return JSON only in the shape {\"answers\":[{\"id\":\"question id\",\"text\":\"answer\"}]}. Preserve each id." },
             { role: "user", content: input },
         ],
     }) as { choices?: { message?: { content?: unknown } }[] };

@@ -1,4 +1,5 @@
 const COURSE_DIRECTORY = "Intercultural Communication-An Integrated English Course 2";
+const BLANK_QUESTION = '[data-controltype="filling"]';
 const LONG_QUESTION = '[data-controltype="fillinglong"]';
 const NEXT_BUTTON = 'footer .menubuttonbar > div.nextcmd[data-id="nextcmd"]';
 
@@ -6,6 +7,9 @@ export interface CourseQuestion {
     id: string;
     prompt: string;
     filled: boolean;
+    value?: string;
+    kind?: "blank";
+    options?: string[];
 }
 
 export interface CourseReading {
@@ -85,28 +89,64 @@ function nextControl(document: Document): HTMLElement | undefined {
     return controls.length === 1 ? controls[0] : undefined;
 }
 
+const TRANSLATION = ".immersive-translate-target-wrapper,.immersive-translate-target-inner";
+
+function sourceText(element: HTMLElement): string {
+    const copy = element.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll(TRANSLATION + ",[data-itemtype=result],script,style").forEach((node) => node.remove());
+    copy.querySelectorAll("textarea,input").forEach((field, index) => {
+        field.replaceWith(element.ownerDocument.createTextNode("[blank " + (index + 1) + "]"));
+    });
+    return (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+}
+
+function wordOptions(document: Document): HTMLElement[] {
+    return Array.from(document.querySelectorAll<HTMLElement>("#ChooseSheet .ChooseSheet_cell > li"));
+}
+
+function courseFields(page: HTMLElement) {
+    const fields = Array.from(page.querySelectorAll<HTMLElement>(LONG_QUESTION)).filter(rendered).map((control) => {
+        const field = control.querySelector("textarea");
+        if (!control.dataset.id || !field || !rendered(field)) throw new Error("当前长文本题尚未加载完整。");
+        return { control, field: field as HTMLInputElement | HTMLTextAreaElement, id: control.dataset.id,
+            prompt: control.parentElement!.innerText.trim(), kind: undefined as "blank" | undefined,
+            options: undefined as string[] | undefined };
+    });
+    for (const control of Array.from(page.querySelectorAll<HTMLElement>(BLANK_QUESTION)).filter(rendered)) {
+        const inputs = Array.from(control.querySelectorAll<HTMLInputElement>("input[data-itemtype=input]")).filter(rendered);
+        if (!control.dataset.id || !inputs.length) throw new Error("当前填空题尚未加载完整。");
+        const options = control.closest(".ChooseBox") ? wordOptions(page.ownerDocument).map(sourceText) : undefined;
+        if (options && !options.length) throw new Error("当前填空题的词库尚未加载完整。");
+        const prompt = sourceText(control);
+        for (const [index, field] of inputs.entries()) {
+            fields.push({ control, field, id: control.dataset.id + ":" + (index + 1),
+                prompt: prompt + " — Fill blank " + (index + 1) + ".", kind: "blank", options });
+        }
+    }
+    return fields;
+}
 export function readCourse(document: Document): CourseReading {
     const page = activePage(document);
-    const inputs = Array.from(page.querySelectorAll<HTMLElement>(LONG_QUESTION)).filter(rendered);
-    const fields = inputs.map((control) => {
-        const id = control.dataset.id;
-        const field = control.querySelector("textarea");
-        const prompt = control.parentElement?.innerText.trim();
-        if (!id || !field || !rendered(field) || !prompt) {
-            throw new Error("当前长文本题尚未加载完整。");
-        }
-        return { id, prompt, filled: field.value.trim().length > 0 };
-    });
+    const inputs = courseFields(page);
+    const fields: CourseQuestion[] = inputs.map(({ id, prompt, field, kind, options }) => ({
+        id, prompt, filled: field.value.trim().length > 0, value: field.value,
+        ...(kind ? { kind } : {}), ...(options ? { options } : {}),
+    }));
     if (new Set(fields.map(({ id }) => id)).size !== fields.length) {
         throw new Error("当前页有重复的题目编号，请手动处理。");
     }
 
-    const context = [...new Set(inputs.map((question) => question.closest<HTMLElement>(".block_content")))]
+    const scriptContext = [...new Set(inputs.map(({ control }) => control.closest<HTMLElement>(".block_content")))]
         .flatMap((block) => block ? Array.from(block.querySelectorAll<HTMLElement>(".script_content")) : [])
         // Script is a collapsible transcript attached to this question block.
         .map((script) => (script.textContent ?? "").replace(/\s+/g, " ").trim())
         .filter((text) => /[A-Za-z]/.test(text))
         .join("\n\n");
+    const directions = Array.from(page.querySelectorAll<HTMLElement>(".direction")).map(sourceText).join("\n");
+    const reusable = document.querySelector("#ChooseSheet")?.hasAttribute("data-multi");
+    const bank = fields.some((question) => question.options?.length)
+        ? "Word bank (" + (reusable ? "options may repeat" : "use each option once") + "): " + wordOptions(document).map(sourceText).join("; ") : "";
+    const context = [scriptContext, directions, bank].filter(Boolean).join("\n\n");
     // Limit next-step detection to an explicitly rendered lesson with no answer widgets.
     const interactive = Array.from(page.querySelectorAll<HTMLElement>(
         'input:not([type="hidden"]),textarea,select,[contenteditable="true"],[data-controltype]',
@@ -127,6 +167,16 @@ export function advanceEmptyPage(document: Document, expectedPage: string): void
     nextControl(document)!.click();
 }
 
+function optionMatches(option: string, answer: string): boolean {
+    const clean = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
+    const label = /^([a-z])\s*\.\s*(.+)$/i.exec(clean(option));
+    const proposed = clean(answer);
+    if (!label) return clean(option) === proposed;
+    if (proposed === label[2]) return true;
+    const selection = /^([a-z])(?:\s*[.):]\s*(.*))?$/i.exec(proposed);
+    return Boolean(selection && selection[1] === label[1] && (!selection[2] || selection[2] === label[2]));
+}
+
 export function fillCourse(document: Document, expected: CourseReading, answers: Answer[]): number {
     const reading = readCourse(document);
     if (JSON.stringify(reading.questions) !== JSON.stringify(expected.questions) ||
@@ -134,25 +184,80 @@ export function fillCourse(document: Document, expected: CourseReading, answers:
         throw new Error("课件或作答状态已变化，请重新读取。");
     }
     const page = activePage(document);
+    const current = courseFields(page);
     const writes = answers.map(({ id, text }) => {
-        const control = Array.from(page.querySelectorAll<HTMLElement>(LONG_QUESTION))
-            .find((element) => element.dataset.id === id && rendered(element));
-        const field = control?.querySelector("textarea");
-        if (!field || field.disabled || field.readOnly || field.value.trim() || !text.trim()) {
+        const item = current.find((candidate) => candidate.id === id);
+        const field = item?.field;
+        if (!item || !field || field.disabled || field.value.trim() || !text.trim() ||
+            (field.readOnly && !item.options)) {
             throw new Error("有答案无法写入空白输入框，请重新读取。");
         }
-        return { field, text };
+        let option: HTMLElement | undefined;
+        if (item.options) {
+            const matches = wordOptions(document).filter((candidate) => optionMatches(sourceText(candidate), text));
+            if (matches.length !== 1) throw new Error("第 " + (current.indexOf(item) + 1) + " 道题的 AI 答案没有匹配到唯一的词库选项。");
+            option = matches[0];
+        }
+        return { field, text, option };
     });
-    // Use the native textarea and its input/change events, as a learner would.
-    for (const { field, text } of writes) {
-        field.value = text;
-        field.dispatchEvent(new Event("input", { bubbles: true }));
-        field.dispatchEvent(new Event("change", { bubbles: true }));
+    const selectedOptions = writes.flatMap((write) => write.option ? [write.option] : []);
+    if (selectedOptions.length && !document.querySelector("#ChooseSheet")?.hasAttribute("data-multi")) {
+        const used = current.filter((item) => item.field.value.trim()).map((item) => item.field.value);
+        if (new Set(selectedOptions).size !== selectedOptions.length || selectedOptions.some((option) =>
+            used.some((answer) => optionMatches(sourceText(option), answer)))) {
+            throw new Error("词库选项重复或已被其他题目使用，请重新生成。");
+        }
+    }
+    for (const { field, text, option } of writes) {
+        if (option) {
+            // The picker listens to focus; the AI iframe can retain browser focus.
+            field.dispatchEvent(new FocusEvent("focus"));
+            const index = document.querySelector("#ChooseSheet .currentIndex")?.textContent?.trim();
+            if (index !== field.dataset.index) throw new Error("词库未定位到当前空格，请重新读取。");
+            // The native picker reads textContent, so temporarily detach translated copies.
+            const translated = Array.from(option.querySelectorAll<HTMLElement>(".immersive-translate-target-wrapper"))
+                .filter((node) => !node.parentElement?.closest(".immersive-translate-target-wrapper"));
+            const detached = translated.map((node) => {
+                const placeholder = document.createComment("translation");
+                node.replaceWith(placeholder);
+                return { node, placeholder };
+            });
+            try { option.click(); } finally {
+                for (const { node, placeholder } of detached) placeholder.replaceWith(node);
+            }
+            if (!field.value.trim()) throw new Error("词库选项未写入课件，请重新读取。");
+        } else {
+            field.value = text;
+            field.dispatchEvent(new Event("input", { bubbles: true }));
+            field.dispatchEvent(new Event("change", { bubbles: true }));
+        }
     }
     return writes.length;
 }
 
-export function fillAndAdvance(document: Document, expected: CourseReading, answers: Answer[]): number {
+function submitted(info: HTMLElement): boolean {
+    const text = info.textContent?.trim() ?? "";
+    return /(?:已提交|提交成功|答题正确率\s*[：:]\s*\d|提交次数\s*[：:]\s*[1-9])/.test(text) && !/(?:未提交|失败)/.test(text);
+}
+
+function waitForSubmission(page: HTMLElement, info: HTMLElement): Promise<void> {
+    if (submitted(info)) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+        const observer = new MutationObserver(() => {
+            if (!page.contains(info) || !submitted(info)) return;
+            clearTimeout(timer);
+            observer.disconnect();
+            resolve();
+        });
+        const timer = setTimeout(() => {
+            observer.disconnect();
+            reject(new Error("尚未确认课件已保存答案，已停留在当前节。"));
+        }, 10000);
+        observer.observe(info, { childList: true, subtree: true, characterData: true });
+    });
+}
+
+export async function fillAndAdvance(document: Document, expected: CourseReading, answers: Answer[]): Promise<number> {
     const next = nextControl(document);
     if (!next) throw new Error("当前课件的下节按钮不可用。");
     const pending = expected.questions.filter((question) => !question.filled);
@@ -160,11 +265,32 @@ export function fillAndAdvance(document: Document, expected: CourseReading, answ
         pending.some((question) => answers.filter((answer) => answer.id === question.id).length !== 1)) {
         throw new Error("答案与当前页的空白题不一致。");
     }
+    const page = activePage(document);
+    const submits = Array.from(page.querySelectorAll<HTMLElement>('[data-controltype="submit"]'));
+    const receipts = Array.from(page.querySelectorAll<HTMLElement>('[data-controltype="submitinfo"]'));
+    if (submits.length > 1 || (submits.length && receipts.length !== 1)) {
+        throw new Error("无法确定本节唯一的提交按钮和提交状态。");
+    }
+    const submit = submits[0];
+    const receipt = receipts[0];
+    const alreadySubmitted = receipt && submitted(receipt);
+    if (submit && !alreadySubmitted && (!rendered(submit) ||
+        submit.matches('.disabled,[disabled],[aria-disabled="true"],[data-disabled="1"]'))) {
+        throw new Error("当前课件的提交按钮不可用。");
+    }
+    if (alreadySubmitted && answers.length) throw new Error("本节已有提交记录，无法填写剩余空格。");
     const count = fillCourse(document, expected, answers);
     const reading = readCourse(document);
     if (reading.pageId !== expected.pageId || reading.questions.some((question) => !question.filled) ||
         nextControl(document) !== next) {
         throw new Error("填写后课件状态已变化，请重新读取。");
+    }
+    if (submit && !alreadySubmitted) {
+        submit.click();
+        await waitForSubmission(page, receipt);
+    }
+    if (activePage(document) !== page || nextControl(document) !== next) {
+        throw new Error("课件已切换，请重新读取。");
     }
     next.click();
     return count;

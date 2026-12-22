@@ -28,8 +28,11 @@ if (isInterculturalCourse(new URL(location.href))) {
                     respond({ value: readCourse(document) });
                     break;
                 case "welearn-ai-complete":
-                    respond({ value: fillAndAdvance(document, message.reading, message.answers) });
-                    break;
+                    void fillAndAdvance(document, message.reading, message.answers).then(
+                        (value) => respond({ value }),
+                        (error) => respond({ error: error instanceof Error ? error.message : "课件提交失败。" }),
+                    );
+                    return true;
                 case "welearn-ai-next":
                     advanceEmptyPage(document, message.pageId);
                     respond({ value: true });

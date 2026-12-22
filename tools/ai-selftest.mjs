@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { advanceEmptyPage, fillCourse, fillAndAdvance, skipReadingPage, isInterculturalCourse, readCourse } from "../upstream/v1.1.0/src/ai/course.ts";
 import { listModels, suggestAnswers } from "../upstream/v1.1.0/src/ai/provider.ts";
 
-function fixture({ question = true, unknown = false, vocabulary = false, article = false } = {}) {
+function fixture({ question = true, unknown = false, vocabulary = false, article = false, blank = false, bank = false, submit = false, accept = false } = {}) {
     const clicks = [];
     const events = [];
     const layout = { visibility: "visible", pointerEvents: "auto" };
@@ -17,9 +17,11 @@ function fixture({ question = true, unknown = false, vocabulary = false, article
     };
     const transcript = { textContent: "A short transcript.", getClientRects: () => [] };
     const block = { querySelectorAll: () => [transcript] };
+    let activeIndex = "";
     const textarea = {
-        ...rendered, value: "", disabled: false, readOnly: false,
-        dispatchEvent: (event) => events.push(event.type),
+        ...rendered, value: "", disabled: false, readOnly: bank, dataset: { index: "1" },
+        focus: () => { throw new Error("Browser focus must not be required"); },
+        dispatchEvent: (event) => { events.push(event.type); if (event.type === "focus") activeIndex = "1"; },
     };
     const control = {
         ...rendered, dataset: { id: "warmingup_1", controltype: "fillinglong" },
@@ -28,23 +30,44 @@ function fixture({ question = true, unknown = false, vocabulary = false, article
         closest: (selector) => selector === ".block_content" ? block : null,
         matches: () => false,
     };
+    const blankControl = {
+        ...control, dataset: { id: "blank_1", controltype: "filling" },
+        closest: (selector) => selector === ".ChooseBox" && bank ? {} : null,
+        querySelectorAll: () => [textarea],
+        cloneNode: () => ({ textContent: "The sky is [blank 1].", querySelectorAll: () => [] }),
+    };
     const unknownControl = { ...control, dataset: { controltype: "future-quiz" } };
     const entry = { ...rendered, dataset: { controltype: "gotoembeddedpage" } };
     const body = { ...rendered, querySelector: () => ({}) };
     const page = {
         ...rendered, dataset: { id: "course-page" },
-        querySelectorAll: (selector) => selector === "article.textjustify" ? (article ? [body] : [])
+        querySelectorAll: (selector) => selector === '[data-controltype="submit"]' ? (submit ? [submitButton] : [])
+            : selector === '[data-controltype="submitinfo"]' ? (submit ? [receipt] : [])
+            : selector === ".direction" ? []
+            : selector === '[data-controltype="filling"]' ? (blank ? [blankControl] : [])
+            : selector === "article.textjustify" ? (article ? [body] : [])
             : selector === ".wordslist > [data-controltype=gotoembeddedpage]"
             ? (vocabulary ? [entry] : []) : selector === '[data-controltype="fillinglong"]'
-            ? (question ? [control] : []) : (question ? [control] : unknown ? [unknownControl] : []),
+            ? (question && !blank ? [control] : []) : (question ? [control] : unknown ? [unknownControl] : []),
         getBoundingClientRect: () => ({ left: 0, right: 800 }),
     };
     const offscreen = { ...page, getBoundingClientRect: () => ({ left: 800, right: 1600 }) };
+    const receipt = { textContent: "尚未提交。" };
+    const submitButton = { ...rendered, matches: () => false, click: () => {
+        clicks.push("submit");
+        if (accept) receipt.textContent = "首次答题正确率：100%";
+    } };
     const next = { ...rendered, textContent: "下节", matches: () => false, click: () => clicks.push("next") };
+    const option = { textContent: "A. blue", querySelectorAll: () => [],
+        cloneNode: () => ({ textContent: "A. blue", querySelectorAll: () => [] }),
+        click: () => { textarea.value = "A. blue"; events.push("native-choice"); } };
     const document = {
         readyState: "complete", documentElement: { clientWidth: 800 }, defaultView: frame,
-        querySelectorAll: (selector) => selector.startsWith("footer") ? [next] : [page, offscreen],
+        querySelector: (selector) => selector.endsWith(".currentIndex") ? { textContent: activeIndex } : null,
+        querySelectorAll: (selector) => selector === "#ChooseSheet .ChooseSheet_cell > li" ? (bank ? [option] : [])
+            : selector.startsWith("footer") ? [next] : [page, offscreen],
     };
+    page.ownerDocument = document;
     return { document, textarea, events, clicks };
 }
 
@@ -60,6 +83,36 @@ test("reads the active slide and fills a blank question after review", () => {
     assert.throws(() => fillCourse(document, reading, [{ id: "warmingup_1", text: "Overwrite." }]), /已变化/);
 });
 
+test("reads and fills an ordinary text blank with stable field identity", async () => {
+    const { document, textarea, clicks } = fixture({ blank: true });
+    const reading = readCourse(document);
+    assert.equal(reading.questions.length, 1);
+    assert.equal(reading.questions[0].id, "blank_1:1");
+    assert.equal(reading.questions[0].kind, "blank");
+    assert.match(reading.questions[0].prompt, /\[blank 1\]/);
+    assert.equal(await fillAndAdvance(document, reading, [{ id: "blank_1:1", text: "blue" }]), 1);
+    assert.equal(textarea.value, "blue");
+    assert.deepEqual(clicks, ["next"]);
+});
+test("selects a readonly word-bank blank through the picker focus event", async () => {
+    const oldFocusEvent = globalThis.FocusEvent;
+    globalThis.FocusEvent = class extends Event {};
+    try {
+        const { document, textarea, events, clicks } = fixture({ blank: true, bank: true });
+        const reading = readCourse(document);
+        assert.deepEqual(reading.questions[0].options, ["A. blue"]);
+        await assert.rejects(() => fillAndAdvance(document, reading, [{ id: "blank_1:1", text: "unknown" }]), /词库选项/);
+        assert.equal(textarea.value, "");
+        assert.equal(await fillAndAdvance(document, reading, [{ id: "blank_1:1", text: "A" }]), 1);
+        assert.equal(textarea.readOnly, true);
+        assert.equal(textarea.value, "A. blue");
+        assert.deepEqual(events, ["focus", "native-choice"]);
+        assert.deepEqual(clicks, ["next"]);
+    } finally {
+        if (oldFocusEvent) globalThis.FocusEvent = oldFocusEvent;
+        else delete globalThis.FocusEvent;
+    }
+});
 test("advances only an identified, question-free slide", () => {
     const empty = fixture({ question: false });
     const blocked = fixture({ question: false, unknown: true });
@@ -70,16 +123,16 @@ test("advances only an identified, question-free slide", () => {
     assert.deepEqual(blocked.clicks, []);
 });
 
-test("fills complete answers before clicking the native next control", () => {
+test("fills complete answers before clicking the native next control", async () => {
     const { document, textarea, clicks, events } = fixture();
     const reading = readCourse(document);
-    assert.throws(() => fillAndAdvance(document, reading, []), /不一致/);
+    await assert.rejects(() => fillAndAdvance(document, reading, []), /不一致/);
     assert.equal(textarea.value, "");
-    assert.equal(fillAndAdvance(document, reading, [{ id: "warmingup_1", text: "An answer." }]), 1);
+    assert.equal(await fillAndAdvance(document, reading, [{ id: "warmingup_1", text: "An answer." }]), 1);
     assert.equal(textarea.value, "An answer.");
     assert.deepEqual(events, ["input", "change"]);
     assert.deepEqual(clicks, ["next"]);
-    assert.throws(() => fillAndAdvance(document, reading, [{ id: "warmingup_1", text: "A duplicate." }]), /已变化/);
+    await assert.rejects(() => fillAndAdvance(document, reading, [{ id: "warmingup_1", text: "A duplicate." }]), /已变化/);
     assert.deepEqual(clicks, ["next"]);
 });
 test("skips an observed vocabulary list once and keeps question pages", () => {
@@ -98,6 +151,15 @@ test("skips a known article view while retaining an article with a question", ()
     const exercise = fixture({ article: true });
     assert.equal(skipReadingPage(exercise.document), undefined);
     assert.deepEqual(exercise.clicks, []);
+});
+test("uses the original submit control before advancing an exercise page", async () => {
+    const { document, textarea, clicks } = fixture({ blank: true, submit: true, accept: true });
+    const reading = readCourse(document);
+    await assert.rejects(() => fillAndAdvance(document, reading, []), /不一致/);
+    assert.deepEqual(clicks, []);
+    await fillAndAdvance(document, reading, [{ id: "blank_1:1", text: "blue" }]);
+    assert.equal(textarea.value, "blue");
+    assert.deepEqual(clicks, ["submit", "next"]);
 });
 test("limits the course adapter to matching WE Learn courseware", () => {
     const source = "https://centercourseware.sflep.com/Intercultural%20Communication-An%20Integrated%20English%20Course%202/unit_01/main2.html";
