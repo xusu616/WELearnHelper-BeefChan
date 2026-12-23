@@ -1,4 +1,4 @@
-import type { Answer, CourseReading } from "./course";
+import type { Answer, CourseCompletion, CourseReading } from "./course";
 import { listModels, normalizeBase, PROVIDER_KEY, suggestAnswers } from "./provider";
 import type { Provider } from "./provider";
 
@@ -69,8 +69,8 @@ function renderReading(): void {
     }));
 }
 
-async function interact<T>(message: object): Promise<T> {
-    const reply = await chrome.tabs.sendMessage(tabId, message) as { value?: T; error?: string } | undefined;
+async function interact<T>(message: object, options: chrome.tabs.MessageSendOptions = {}): Promise<T> {
+    const reply = await chrome.tabs.sendMessage(tabId, message, options) as { value?: T; error?: string } | undefined;
     if (reply?.error) throw new Error(reply.error);
     if (reply?.value === undefined) throw new Error("请从已打开的 WE Learn 课件启动 AI 助手。");
     return reply.value;
@@ -158,36 +158,37 @@ read.addEventListener("click", () => void run(async () => {
         : reading.canAdvance ? "当前页无作答控件，可以进入下节。" : "当前页没有已适配的题目。");
 }));
 
-async function waitForNextPage(previous: string, signal: AbortSignal): Promise<CourseReading> {
+async function waitForCoursePage(signal: AbortSignal, previous?: string, target?: string): Promise<CourseReading> {
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
         signal.throwIfAborted();
         try {
             const current = await interact<CourseReading>({ type: "welearn-ai-read" });
-            if (current.pageId !== previous) return current;
+            if (current.pageId !== previous && (!target || current.pageId === target)) return current;
         } catch (error) {
             if (!(error instanceof Error) || !/切页完成|Receiving end does not exist|message port closed/i.test(error.message)) throw error;
         }
         await new Promise((resolve) => setTimeout(resolve, 350));
     }
-    throw new Error("课件没有进入下节，连续答题已停止。");
+    throw new Error("课件未进入预期页面，连续答题已停止。");
 }
 
 type RunSettings = { model: string; advanceEmpty: boolean };
 
 async function answerCourse(provider: Provider, settings: RunSettings, signal: AbortSignal) {
     showStatus("正在读取当前课件页…");
-    let current = await interact<CourseReading>({ type: "welearn-ai-read" });
+    let current = await waitForCoursePage(signal);
     while (!signal.aborted) {
         reading = current;
         answers = [];
         renderReading();
+        let advanced = current.hasNext;
         if (current.questions.length === 0) {
-            if (!current.canAdvance || !settings.advanceEmpty) {
-                showStatus(current.canAdvance ? "已停在无题页。" : "当前页没有已适配的题目，连续答题已停止。");
+            if (!current.questionFree || !settings.advanceEmpty) {
+                showStatus(current.questionFree ? "已停在无题页。" : "当前页没有已适配的题目，连续答题已停止。");
                 return;
             }
-            await interact({ type: "welearn-ai-next", pageId: current.pageId });
+            if (current.hasNext) await interact({ type: "welearn-ai-next", pageId: current.pageId });
         } else {
             if (current.questions.some((question) => !question.filled)) {
                 showStatus("正在生成 " + current.questions.filter((question) => !question.filled).length + " 道题的答案…");
@@ -196,13 +197,27 @@ async function answerCourse(provider: Provider, settings: RunSettings, signal: A
             }
             signal.throwIfAborted();
             showStatus("正在填写并确认提交…");
-            const count = await interact<number>({ type: "welearn-ai-complete", reading: current, answers });
+            const completed = await interact<CourseCompletion>({ type: "welearn-ai-complete", reading: current, answers });
+            advanced = completed.advanced;
+            const { count } = completed;
             showStatus("本节已处理 " + count + " 道空白题。");
-            if (!current.hasNext) return;
         }
         signal.throwIfAborted();
-        showStatus("等待下一节加载…");
-        current = await waitForNextPage(current.pageId, signal);
+        let target: string | undefined;
+        if (advanced) {
+            showStatus("等待下一节加载…");
+        } else {
+            const next = await interact<{ pageId: string; unit: string } | null>(
+                { type: "welearn-ai-next-unit", pageId: current.pageId }, { frameId: 0 },
+            );
+            if (!next) {
+                showStatus("已到课程末尾，连续答题结束。");
+                return;
+            }
+            target = next.pageId;
+            showStatus("正在进入 " + next.unit + "…");
+        }
+        current = await waitForCoursePage(signal, current.pageId, target);
     }
 }
 

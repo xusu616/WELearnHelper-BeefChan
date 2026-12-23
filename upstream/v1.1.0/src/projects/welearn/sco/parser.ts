@@ -1,5 +1,3 @@
-import logger from "@utils/logger";
-
 /** 课件目录中的一节（叶子节点） */
 export interface ScoItem {
     id: string;
@@ -128,7 +126,7 @@ export function getCurrentScoId(doc: Document = document): string {
         const matched = /[?&]sco=([^&]+)/i.exec(href);
         if (matched) return decodeURIComponent(matched[1]);
     } catch (error) {
-        logger.debug(error);
+        console.log("[eocs-helper]", error);
     }
 
     return "";

@@ -4,8 +4,9 @@ import { once } from "node:events";
 import { test } from "node:test";
 import { advanceEmptyPage, fillCourse, fillAndAdvance, skipReadingPage, isInterculturalCourse, readCourse } from "../upstream/v1.1.0/src/ai/course.ts";
 import { listModels, suggestAnswers } from "../upstream/v1.1.0/src/ai/provider.ts";
+import { nextUnitEntry } from "../upstream/v1.1.0/src/ai/units.ts";
 
-function fixture({ question = true, unknown = false, vocabulary = false, article = false, playback = false, blank = false, bank = false, submit = false, accept = false, confirm = undefined } = {}) {
+function fixture({ question = true, unknown = false, vocabulary = false, article = false, playback = false, blank = false, bank = false, submit = false, accept = false, confirm = undefined, nextAvailable = true } = {}) {
     const clicks = [];
     const events = [];
     const layout = { visibility: "visible", pointerEvents: "auto" };
@@ -67,6 +68,7 @@ function fixture({ question = true, unknown = false, vocabulary = false, article
         if (accept) receipt.textContent = "首次答题正确率：100%";
     } };
     const next = { ...rendered, textContent: "下节", matches: () => false, click: () => clicks.push("next") };
+    const availableNext = () => typeof nextAvailable === "function" ? nextAvailable(clicks) : nextAvailable;
     const option = { textContent: "A. blue", querySelectorAll: () => [],
         cloneNode: () => ({ textContent: "A. blue", querySelectorAll: () => [] }),
         click: () => { textarea.value = "A. blue"; events.push("native-choice"); } };
@@ -76,7 +78,8 @@ function fixture({ question = true, unknown = false, vocabulary = false, article
         querySelector: (selector) => selector.endsWith(".currentIndex") ? { textContent: activeIndex } : null,
         querySelectorAll: (selector) => selector === ".layui-layer-dialog" ? (dialogOpen ? [dialog] : [])
             : selector === "#ChooseSheet .ChooseSheet_cell > li" ? (bank ? [option] : [])
-            : selector.startsWith("footer") ? [next] : [page, offscreen],
+            : selector.startsWith("footer") ? (availableNext() ? [next] : [])
+            : [page, offscreen],
     };
     page.ownerDocument = document;
     page.contains = (node) => node === receipt;
@@ -102,7 +105,7 @@ test("reads and fills an ordinary text blank with stable field identity", async 
     assert.equal(reading.questions[0].id, "blank_1:1");
     assert.equal(reading.questions[0].kind, "blank");
     assert.match(reading.questions[0].prompt, /\[blank 1\]/);
-    assert.equal(await fillAndAdvance(document, reading, [{ id: "blank_1:1", text: "blue" }]), 1);
+    assert.deepEqual(await fillAndAdvance(document, reading, [{ id: "blank_1:1", text: "blue" }]), { count: 1, advanced: true });
     assert.equal(textarea.value, "blue");
     assert.deepEqual(clicks, ["next"]);
 });
@@ -115,7 +118,7 @@ test("selects a readonly word-bank blank through the picker focus event", async 
         assert.deepEqual(reading.questions[0].options, ["A. blue"]);
         await assert.rejects(() => fillAndAdvance(document, reading, [{ id: "blank_1:1", text: "unknown" }]), /词库选项/);
         assert.equal(textarea.value, "");
-        assert.equal(await fillAndAdvance(document, reading, [{ id: "blank_1:1", text: "A" }]), 1);
+        assert.deepEqual(await fillAndAdvance(document, reading, [{ id: "blank_1:1", text: "A" }]), { count: 1, advanced: true });
         assert.equal(textarea.readOnly, true);
         assert.equal(textarea.value, "A. blue");
         assert.deepEqual(events, ["focus", "native-choice"]);
@@ -140,7 +143,7 @@ test("fills complete answers before clicking the native next control", async () 
     const reading = readCourse(document);
     await assert.rejects(() => fillAndAdvance(document, reading, []), /不一致/);
     assert.equal(textarea.value, "");
-    assert.equal(await fillAndAdvance(document, reading, [{ id: "warmingup_1", text: "An answer." }]), 1);
+    assert.deepEqual(await fillAndAdvance(document, reading, [{ id: "warmingup_1", text: "An answer." }]), { count: 1, advanced: true });
     assert.equal(textarea.value, "An answer.");
     assert.deepEqual(events, ["input", "change"]);
     assert.deepEqual(clicks, ["next"]);
@@ -233,6 +236,17 @@ test("uses the original submit control before advancing an exercise page", async
     assert.equal(textarea.value, "blue");
     assert.deepEqual(clicks, ["submit", "next"]);
 });
+test("checks for an in-unit next button after submission unlocks navigation", async () => {
+    const answers = [{ id: "blank_1:1", text: "blue" }];
+    const unlocked = fixture({ blank: true, submit: true, accept: true, nextAvailable: (clicks) => clicks.includes("submit") });
+    const end = fixture({ blank: true, submit: true, accept: true, nextAvailable: false });
+    for (const [page, advanced] of [[unlocked, true], [end, false]]) {
+        const reading = readCourse(page.document);
+        assert.equal(reading.hasNext, false);
+        assert.deepEqual(await fillAndAdvance(page.document, reading, answers), { count: 1, advanced });
+        assert.deepEqual(page.clicks, advanced ? ["submit", "next"] : ["submit"]);
+    }
+});
 test("confirms either course submit prompt and advances only after its receipt", async () => {
     const previousObserver = globalThis.MutationObserver;
     let check;
@@ -262,6 +276,21 @@ test("limits the course adapter to matching WE Learn courseware", () => {
     const source = "https://centercourseware.sflep.com/Intercultural%20Communication-An%20Integrated%20English%20Course%202/unit_01/main2.html";
     assert.equal(isInterculturalCourse(new URL(source)), true);
     assert.equal(isInterculturalCourse(new URL(source.replace("sflep.com", "example.com"))), false);
+});
+
+test("enters the first available entry of the next numbered unit only at the unit boundary", () => {
+    const lesson = (id, unit, locked = false) => ({ id, unit, link: { closest: () => locked ? {} : null } });
+    const start = lesson("u1-intro", "Unit 1 Living Interculturally");
+    const end = lesson("u1-last", start.unit);
+    const next = lesson("u2-intro", "Unit 2 Embracing Values");
+    const last = lesson("u2-last", next.unit);
+    const lessons = [start, end, next, last];
+    assert.throws(() => nextUnitEntry(lessons, start.id), /还有课件/);
+    assert.equal(nextUnitEntry(lessons, end.id), next);
+    assert.equal(nextUnitEntry(lessons, last.id), null);
+    assert.throws(() => nextUnitEntry(lessons, "other-course"), /未确认/);
+    assert.throws(() => nextUnitEntry([start, end, lesson(next.id, next.unit, true), last], end.id), /不可用/);
+    assert.equal(nextUnitEntry([start, end, lesson("u3-intro", "Unit 3 Visualizing Culture")], end.id), null);
 });
 
 test("lists models and validates suggestions through an OpenAI-compatible endpoint", async () => {

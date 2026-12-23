@@ -1,4 +1,28 @@
 import { advanceEmptyPage, fillAndAdvance, isInterculturalCourse, readCourse } from "./course";
+import { nextUnitEntry } from "./units";
+import { collectScoItems, scoIdFromLink } from "../projects/welearn/sco/parser";
+
+if (window === window.top && location.origin === "https://welearn.sflep.com" &&
+    location.pathname.toLowerCase() === "/student/studycourse.aspx") {
+    chrome.runtime.onMessage.addListener((message, sender, respond) => {
+        if (message?.type !== "welearn-ai-next-unit" || sender.id !== chrome.runtime.id ||
+            sender.url?.split("?")[0] !== chrome.runtime.getURL("ai.html")) return;
+        try {
+            const player = document.querySelector<HTMLIFrameElement>("iframe#contentFrame");
+            const current = document.querySelector('li.courseware_current a[onclick*="SelectSCO"]');
+            if (!player || !isInterculturalCourse(new URL(player.src, location.href)) ||
+                !current || scoIdFromLink(current) !== message.pageId) {
+                throw new Error("目录的当前课件已变化，请重新读取。");
+            }
+            const next = nextUnitEntry(collectScoItems(document), message.pageId);
+            respond({ value: next ? { pageId: next.id, unit: next.unit } : null });
+            // Clicking the directory link replaces the course frame and its AI panel.
+            if (next) setTimeout(() => next.link.click(), 0);
+        } catch (error) {
+            respond({ error: error instanceof Error ? error.message : "目录切换失败。" });
+        }
+    });
+}
 
 if (isInterculturalCourse(new URL(location.href))) {
     const extensionPage = chrome.runtime.getURL("ai.html");

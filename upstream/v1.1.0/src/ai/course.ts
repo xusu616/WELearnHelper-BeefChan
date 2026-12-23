@@ -20,11 +20,17 @@ export interface CourseReading {
     questions: CourseQuestion[];
     canAdvance: boolean;
     hasNext: boolean;
+    questionFree: boolean;
 }
 
 export interface Answer {
     id: string;
     text: string;
+}
+
+export interface CourseCompletion {
+    count: number;
+    advanced: boolean;
 }
 
 export function isInterculturalCourse(url: URL): boolean {
@@ -92,7 +98,7 @@ export function skipReadingPage(document: Document, previousPage?: string): stri
 function nextControl(document: Document): HTMLElement | undefined {
     const controls = Array.from(document.querySelectorAll<HTMLElement>(NEXT_BUTTON))
         .filter((button) => rendered(button) && button.textContent?.trim() === "下节" &&
-            !button.matches('.disabled,[disabled],[aria-disabled="true"]') &&
+            !button.matches('.disabled,[disabled],[aria-disabled="true"],[data-disabled="1"]') &&
             document.defaultView!.getComputedStyle(button).pointerEvents !== "none");
     return controls.length === 1 ? controls[0] : undefined;
 }
@@ -210,9 +216,9 @@ export function readCourse(document: Document): CourseReading {
     }))].map((passage) => sourceText(passage, true)).join("\n");
     const context = [scriptContext, directions, numbered.join("\n"), passages, bank].filter(Boolean).join("\n\n");
     const hasNext = Boolean(nextControl(document));
-    return { pageId: page.dataset.id!, context, questions: fields, hasNext,
-        canAdvance: hasNext && fields.length === 0 &&
-            (!hasExerciseControls(page, PASSIVE_CONTROLS) || readingPage(page)) };
+    const questionFree = fields.length === 0 && (!hasExerciseControls(page, PASSIVE_CONTROLS) || readingPage(page));
+    return { pageId: page.dataset.id!, context, questions: fields, hasNext, questionFree,
+        canAdvance: hasNext && questionFree };
 }
 
 export function advanceEmptyPage(document: Document, expectedPage: string): void {
@@ -363,9 +369,8 @@ function waitForSubmission(page: HTMLElement, info: HTMLElement, confirmation: s
     });
 }
 
-export async function fillAndAdvance(document: Document, expected: CourseReading, answers: Answer[], signal?: AbortSignal): Promise<number> {
+export async function fillAndAdvance(document: Document, expected: CourseReading, answers: Answer[], signal?: AbortSignal): Promise<CourseCompletion> {
     signal?.throwIfAborted();
-    const next = nextControl(document);
     const pending = expected.questions.filter((question) => !question.filled);
     if (!expected.questions.length || answers.length !== pending.length ||
         pending.some((question) => answers.filter((answer) => answer.id === question.id).length !== 1)) {
@@ -387,8 +392,7 @@ export async function fillAndAdvance(document: Document, expected: CourseReading
     if (alreadySubmitted && answers.length) throw new Error("本节已有提交记录，无法填写剩余空格。");
     const count = fillCourse(document, expected, answers);
     const reading = readCourse(document);
-    if (reading.pageId !== expected.pageId || reading.questions.some((question) => !question.filled) ||
-        nextControl(document) !== next) {
+    if (activePage(document) !== page || reading.questions.some((question) => !question.filled)) {
         throw new Error("填写后课件状态已变化，请重新读取。");
     }
     if (submit && !alreadySubmitted) {
@@ -397,9 +401,10 @@ export async function fillAndAdvance(document: Document, expected: CourseReading
         await waitForSubmission(page, receipt, confirm, signal);
     }
     signal?.throwIfAborted();
-    if (activePage(document) !== page || nextControl(document) !== next) {
+    if (activePage(document) !== page) {
         throw new Error("课件已切换，请重新读取。");
     }
+    const next = nextControl(document);
     next?.click();
-    return count;
+    return { count, advanced: Boolean(next) };
 }
