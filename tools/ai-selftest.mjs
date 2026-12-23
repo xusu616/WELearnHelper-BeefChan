@@ -234,7 +234,9 @@ test("advances through a read-along article and keeps pages with listening quest
         assert.deepEqual(exercise.clicks, []);
     }
 });
-test("matches statements to numbered paragraphs and permits reuse in the native picker", async () => {
+for (const ordering of [false, true]) test(ordering
+    ? "orders statements from an unnumbered story and rejects duplicate positions before writing"
+    : "matches statements to numbered paragraphs and permits reuse in the native picker", async () => {
     const { document, clicks } = fixture({ question: false, submit: true, accept: true });
     const page = document.querySelectorAll('[data-controltype="pagecontrol"]')[0];
     const rendered = { ownerDocument: document, closest: () => null, getClientRects: () => [{}] };
@@ -263,22 +265,30 @@ test("matches statements to numbered paragraphs and permits reuse in the native 
     page.querySelector = (selector) => selector === "#ulPart3Options" ? menu : undefined;
     page.querySelectorAll = (selector) => {
         if (selector === '[data-controltype="filling"]') return controls.map(({ control }) => control);
+        if (selector === ".direction" && ordering) {
+            return [textNode("The sentences are scrambled. Reorder them based on the sequence of the text.")];
+        }
         if (selector === ".part3submited .block_content .p > div") {
+            if (ordering) return [textNode("The story starts here."), textNode("The story finishes here.")];
             return [textNode("Para. 1 First paragraph."), textNode("Para. 2 Second paragraph.")];
         }
         return queryAll(selector);
     };
     const reading = readCourse(document);
-    assert.match(reading.context, /Para\. 2 Second paragraph/);
+    assert.match(reading.context, ordering ? /The story finishes here/ : /Para\. 2 Second paragraph/);
     assert.equal(reading.questions[0].prompt, "A. A statement about the first paragraph.");
-    assert.equal(reading.questions[0].kind, "paragraph");
+    assert.equal(reading.questions[0].kind, ordering ? "ordering" : "paragraph");
     assert.deepEqual(reading.questions[0].options, ["1", "2"]);
-    const answers = reading.questions.map(({ id }) => ({ id, text: "1" }));
+    const answers = reading.questions.map(({ id }, index) => ({ id, text: ordering ? String(index + 1) : "1" }));
+    if (ordering) {
+        await assert.rejects(fillAndAdvance(document, reading, answers.map((answer) => ({ ...answer, text: "1" }))), /顺序号.*重复/);
+        assert.deepEqual(clicks, []);
+    }
     await assert.rejects(fillAndAdvance(document, reading, [answers[0], { ...answers[1], text: "3" }]), /不存在的段落/);
     assert.deepEqual(clicks, []);
     await fillAndAdvance(document, reading, answers);
-    assert.deepEqual(controls.map(({ field }) => field.value), ["Para. 1", "Para. 1"]);
-    assert.deepEqual(clicks, ["pick 1", "pick 1", "submit", "next"]);
+    assert.deepEqual(controls.map(({ field }) => field.value), ["Para. 1", ordering ? "Para. 2" : "Para. 1"]);
+    assert.deepEqual(clicks, ["pick 1", ordering ? "pick 2" : "pick 1", "submit", "next"]);
 });
 test("uses the original submit control before advancing an exercise page", async () => {
     const { document, textarea, clicks } = fixture({ blank: true, submit: true, accept: true });

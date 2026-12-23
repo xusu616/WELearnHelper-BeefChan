@@ -11,7 +11,7 @@ export interface CourseQuestion {
     prompt: string;
     filled: boolean;
     value?: string;
-    kind?: "blank" | "paragraph" | "choice";
+    kind?: "blank" | "paragraph" | "choice" | "ordering";
     options?: string[];
 }
 
@@ -146,6 +146,8 @@ type CourseField = Pick<CourseQuestion, "id" | "prompt" | "kind" | "options"> & 
 };
 
 function courseFields(page: HTMLElement) {
+    const directions = Array.from(page.querySelectorAll<HTMLElement>(".direction"), (element) => sourceText(element)).join("\n");
+    const ordering = /\breorder\b/i.test(directions) && /\b(sequence|order)\b/i.test(directions);
     const fields: CourseField[] = Array.from(page.querySelectorAll<HTMLElement>(LONG_QUESTION)).filter(rendered).map((control) => {
         const field = control.querySelector("textarea");
         if (!control.dataset.id || !field || !rendered(field)) throw new Error("当前长文本题尚未加载完整。");
@@ -164,7 +166,7 @@ function courseFields(page: HTMLElement) {
                 throw new Error("当前段落匹配题尚未加载完整。");
             }
             fields.push({ control, field: inputs[0], id: control.dataset.id + ":1",
-                prompt: label + " " + sourceText(statement), kind: "paragraph",
+                prompt: label + " " + sourceText(statement), kind: ordering ? "ordering" : "paragraph",
                 options: paragraphOptions(menu).map(({ number }) => number), matching: { menu, trigger, label } });
             continue;
         }
@@ -232,12 +234,15 @@ export function readCourse(document: Document): CourseReading {
     const reusable = document.querySelector("#ChooseSheet")?.hasAttribute("data-multi");
     const bank = fields.some((question) => question.kind === "blank" && question.options?.length)
         ? "Word bank (" + (reusable ? "options may repeat" : "use each option once") + "): " + wordOptions(document).map((option) => sourceText(option)).join("; ") : "";
-    const matching = fields.filter((question) => question.kind === "paragraph");
+    const matching = fields.filter((question) => question.kind === "paragraph" || question.kind === "ordering");
     const numbered = matching.length ? Array.from(page.querySelectorAll<HTMLElement>(".part3submited .block_content .p > div"),
         (paragraph) => sourceText(paragraph)) : [];
     const paragraphLabels = new Set(numbered.map((paragraph) => /^Para\.\s*(\d+)\b/i.exec(paragraph)?.[1]));
-    if (matching.some((question) => question.options?.some((number) => !paragraphLabels.has(number)))) {
+    if (matching.some((question) => question.kind === "paragraph" && question.options?.some((number) => !paragraphLabels.has(number)))) {
         throw new Error("段落匹配题的编号正文尚未加载完整。");
+    }
+    if (matching.some((question) => question.kind === "ordering") && !numbered.some(Boolean)) {
+        throw new Error("排序题的故事正文尚未加载完整。");
     }
     const passages = [...new Set(inputs.flatMap(({ control, kind }) => {
         const passage = kind === "blank" ? control.closest<HTMLElement>(".p.filling.choosebox_text") : null;
@@ -291,6 +296,17 @@ export function fillCourse(document: Document, expected: CourseReading, answers:
     const page = activePage(document);
     const current = courseFields(page);
     const choices = courseChoices(page);
+    const ordering = current.filter(({ kind }) => kind === "ordering");
+    if (ordering.length) {
+        const positions = ordering.flatMap(({ id, field }) => {
+            const answer = answers.find((candidate) => candidate.id === id);
+            const value = answer ? answer.text : field.value;
+            return value.trim() ? [paragraphNumber(value)] : [];
+        });
+        if (positions.some((position) => !position) || new Set(positions).size !== positions.length) {
+            throw new Error("排序题的顺序号无效或重复，请重新生成。");
+        }
+    }
     const choiceWrites = answers.filter(({ id }) => choices.some(({ question }) => question.id === id)).map(({ id, text }) => {
         const choice = choices.find(({ question }) => question.id === id)!;
         const matches = choice.options.filter((option) => optionMatches(sourceText(option), text));
