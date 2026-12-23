@@ -62,6 +62,7 @@ function fixture({ question = true, unknown = false, vocabulary = false, article
             : selector === '[data-controltype="submitinfo"]' ? (submit ? [receipt] : [])
             : selector === ".direction" ? []
             : selector === '[data-controltype="filling"]' ? (blank ? [blankControl] : [])
+            : selector === '[data-controltype="choice"]' ? []
             : selector === "article.textjustify" ? (article ? [body] : [])
             : selector === ".wordslist > [data-controltype=gotoembeddedpage]"
             ? (vocabulary ? [entry] : []) : selector === '[data-controltype="fillinglong"]'
@@ -131,6 +132,35 @@ test("reads and fills an ordinary text blank with stable field identity", async 
     assert.deepEqual(await fillAndAdvance(document, reading, [{ id: "blank_1:1", text: "blue" }]), { count: 1, advanced: true });
     assert.equal(textarea.value, "blue");
     assert.deepEqual(clicks, ["next"]);
+});
+
+test("answers native single choices, preserves selections and rejects an invalid option before writing", async () => {
+    const { document, clicks } = fixture({ question: false, submit: true, accept: true });
+    const page = document.querySelectorAll('[data-controltype="pagecontrol"]')[0];
+    const textNode = (text) => ({ closest: () => null, cloneNode: () => ({ textContent: text, querySelectorAll: () => [] }) });
+    const controls = ["q1", "q2"].map((id) => {
+        const options = ["A. negative", "B. harmful"].map((text, index) => ({
+            ...textNode(text), selected: id === "q1" && index === 0,
+            hasAttribute() { return this.selected; }, querySelectorAll: () => [],
+            click() { options.forEach((option) => { option.selected = option === this; }); clicks.push(id + " " + text[0]); },
+        }));
+        const stem = { ...textNode("The action was destructive."), querySelectorAll: () => [textNode("destructive")] };
+        return { ownerDocument: document, dataset: { id }, closest: () => null, matches: () => false,
+            getClientRects: () => [{}], hasAttribute: () => false,
+            querySelector: () => stem, querySelectorAll: () => options };
+    });
+    const originalQuery = page.querySelectorAll;
+    page.querySelectorAll = (selector) => selector === '[data-controltype="choice"]' ? controls : originalQuery(selector);
+    const reading = readCourse(document);
+    assert.equal(reading.questions.length, 2);
+    assert.equal(reading.questions[0].value, "A");
+    assert.equal(reading.questions[1].filled, false);
+    assert.match(reading.questions[1].prompt, /Marked words: destructive/);
+    await assert.rejects(fillAndAdvance(document, reading, [{ id: "q2", text: "C" }]), /未匹配/);
+    assert.deepEqual(clicks, []);
+    assert.deepEqual(await fillAndAdvance(document, reading, [{ id: "q2", text: "B" }]), { count: 1, advanced: true });
+    assert.deepEqual(clicks, ["q2 B", "submit", "next"]);
+    assert.equal(readCourse(document).questions[1].value, "B");
 });
 test("selects a readonly word-bank blank through the picker focus event", async () => {
     const oldFocusEvent = globalThis.FocusEvent;

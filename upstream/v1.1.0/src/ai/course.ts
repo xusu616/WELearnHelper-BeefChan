@@ -1,6 +1,7 @@
 const COURSE_DIRECTORY = "Intercultural Communication-An Integrated English Course 2";
 const BLANK_QUESTION = '[data-controltype="filling"]';
 const LONG_QUESTION = '[data-controltype="fillinglong"]';
+const CHOICE_QUESTION = '[data-controltype="choice"]';
 const PARAGRAPH_QUESTION = BLANK_QUESTION + ".matching_subject";
 const PARAGRAPH_MENU = "#ulPart3Options";
 const NEXT_BUTTON = 'footer .menubuttonbar > div.nextcmd[data-id="nextcmd"]';
@@ -10,7 +11,7 @@ export interface CourseQuestion {
     prompt: string;
     filled: boolean;
     value?: string;
-    kind?: "blank" | "paragraph";
+    kind?: "blank" | "paragraph" | "choice";
     options?: string[];
 }
 
@@ -182,18 +183,46 @@ function courseFields(page: HTMLElement) {
     }
     return fields;
 }
+
+function courseChoices(page: HTMLElement) {
+    return Array.from(page.querySelectorAll<HTMLElement>(CHOICE_QUESTION)).filter(rendered).map((control) => {
+        const stem = control.querySelector<HTMLElement>('[data-itemtype="stem"]');
+        const options = Array.from(control.querySelectorAll<HTMLElement>('[data-itemtype="options"] > li'));
+        const selected = options.filter((option) => option.hasAttribute("data-choiced"));
+        if (!control.dataset.id || !stem || options.length < 2 || selected.length > 1 ||
+            control.hasAttribute("data-multi")) {
+            throw new Error("当前单选题结构尚未适配或未加载完整。");
+        }
+        const labels = options.map((option) => sourceText(option));
+        if (labels.some((label) => !/^[A-Z]\.\s*\S/i.test(label))) {
+            throw new Error("当前单选题的选项编号未加载完整。");
+        }
+        const targets = Array.from(stem.querySelectorAll<HTMLElement>("span,u,em,strong"))
+            .filter((element) => !element.closest(TRANSLATION))
+            .map((element) => sourceText(element)).filter(Boolean);
+        const prompt = sourceText(stem) + (targets.length ? "\nMarked words: " + [...new Set(targets)].join(", ") : "");
+        const value = selected.length ? /^[A-Z]/i.exec(sourceText(selected[0]))![0].toUpperCase() : "";
+        const question: CourseQuestion = { id: control.dataset.id, prompt, kind: "choice",
+            options: labels, filled: Boolean(value), value };
+        return { control, options, question };
+    });
+}
+
 export function readCourse(document: Document): CourseReading {
     const page = activePage(document);
     const inputs = courseFields(page);
+    const choices = courseChoices(page);
     const fields: CourseQuestion[] = inputs.map(({ id, prompt, field, kind, options }) => ({
         id, prompt, filled: field.value.trim().length > 0, value: field.value,
         ...(kind ? { kind } : {}), ...(options ? { options } : {}),
     }));
+    fields.push(...choices.map(({ question }) => question));
     if (new Set(fields.map(({ id }) => id)).size !== fields.length) {
         throw new Error("当前页有重复的题目编号，请手动处理。");
     }
 
-    const scriptContext = [...new Set(inputs.map(({ control }) => control.closest<HTMLElement>(".block_content")))]
+    const controls = [...inputs, ...choices];
+    const scriptContext = [...new Set(controls.map(({ control }) => control.closest<HTMLElement>(".block_content")))]
         .flatMap((block) => block ? Array.from(block.querySelectorAll<HTMLElement>(".script_content")) : [])
         // Script is a collapsible transcript attached to this question block.
         .map((script) => sourceText(script))
@@ -261,7 +290,17 @@ export function fillCourse(document: Document, expected: CourseReading, answers:
     }
     const page = activePage(document);
     const current = courseFields(page);
-    const writes = answers.map(({ id, text }) => {
+    const choices = courseChoices(page);
+    const choiceWrites = answers.filter(({ id }) => choices.some(({ question }) => question.id === id)).map(({ id, text }) => {
+        const choice = choices.find(({ question }) => question.id === id)!;
+        const matches = choice.options.filter((option) => optionMatches(sourceText(option), text));
+        if (choice.question.filled || matches.length !== 1 ||
+            choice.control.matches('.disabled,[disabled],[aria-disabled="true"],[data-disabled="1"]')) {
+            throw new Error("AI 答案未匹配到唯一可选的单选题选项。");
+        }
+        return { choice, option: matches[0] };
+    });
+    const writes = answers.filter(({ id }) => !choices.some(({ question }) => question.id === id)).map(({ id, text }) => {
         const item = current.find((candidate) => candidate.id === id);
         const field = item?.field;
         if (!item || !field || field.disabled || field.value.trim() || !text.trim() ||
@@ -289,6 +328,13 @@ export function fillCourse(document: Document, expected: CourseReading, answers:
         if (new Set(selectedOptions).size !== selectedOptions.length || selectedOptions.some((option) =>
             used.some((answer) => optionMatches(sourceText(option), answer)))) {
             throw new Error("词库选项重复或已被其他题目使用，请重新生成。");
+        }
+    }
+    for (const { choice, option } of choiceWrites) {
+        clickOption(option);
+        const selected = choice.options.filter((candidate) => candidate.hasAttribute("data-choiced"));
+        if (selected.length !== 1 || selected[0] !== option) {
+            throw new Error("单选题的选择未写入课件，请重新读取。");
         }
     }
     for (const { field, text, option, paragraph } of writes) {
@@ -319,7 +365,7 @@ export function fillCourse(document: Document, expected: CourseReading, answers:
         const close = page.querySelector<HTMLElement>("#ChooseSheetClose");
         if (close && rendered(close)) close.click();
     }
-    return writes.length;
+    return writes.length + choiceWrites.length;
 }
 
 function submitted(info: HTMLElement): boolean {
