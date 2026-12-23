@@ -1,6 +1,8 @@
 const COURSE_DIRECTORY = "Intercultural Communication-An Integrated English Course 2";
 const BLANK_QUESTION = '[data-controltype="filling"]';
 const LONG_QUESTION = '[data-controltype="fillinglong"]';
+const PARAGRAPH_QUESTION = BLANK_QUESTION + ".matching_subject";
+const PARAGRAPH_MENU = "#ulPart3Options";
 const NEXT_BUTTON = 'footer .menubuttonbar > div.nextcmd[data-id="nextcmd"]';
 
 export interface CourseQuestion {
@@ -8,7 +10,7 @@ export interface CourseQuestion {
     prompt: string;
     filled: boolean;
     value?: string;
-    kind?: "blank";
+    kind?: "blank" | "paragraph";
     options?: string[];
 }
 
@@ -114,22 +116,58 @@ function wordOptions(document: Document): HTMLElement[] {
     return Array.from(document.querySelectorAll<HTMLElement>("#ChooseSheet .ChooseSheet_cell > li"));
 }
 
+function paragraphNumber(text: string): string | undefined {
+    return /^(?:para(?:graph)?\.?\s*)?([1-9]\d*)\.?$/i.exec(text.trim())?.[1];
+}
+
+function paragraphOptions(menu: HTMLElement) {
+    const options = Array.from(menu.querySelectorAll<HTMLElement>(":scope > li"), (element) => {
+        const heading = element.querySelector<HTMLElement>("h5");
+        return { element, number: heading && paragraphNumber(sourceText(heading)) };
+    });
+    if (!options.length || options.some(({ number }) => !number) ||
+        new Set(options.map(({ number }) => number)).size !== options.length) {
+        throw new Error("段落匹配题的选项尚未加载完整。");
+    }
+    return options as { element: HTMLElement; number: string }[];
+}
+
+type CourseField = Pick<CourseQuestion, "id" | "prompt" | "kind" | "options"> & {
+    control: HTMLElement;
+    field: HTMLInputElement | HTMLTextAreaElement;
+    matching?: { menu: HTMLElement; trigger: HTMLElement; label: string };
+};
+
 function courseFields(page: HTMLElement) {
-    const fields = Array.from(page.querySelectorAll<HTMLElement>(LONG_QUESTION)).filter(rendered).map((control) => {
+    const fields: CourseField[] = Array.from(page.querySelectorAll<HTMLElement>(LONG_QUESTION)).filter(rendered).map((control) => {
         const field = control.querySelector("textarea");
         if (!control.dataset.id || !field || !rendered(field)) throw new Error("当前长文本题尚未加载完整。");
-        return { control, field: field as HTMLInputElement | HTMLTextAreaElement, id: control.dataset.id,
-            prompt: control.parentElement!.innerText.trim(), kind: undefined as "blank" | undefined,
-            options: undefined as string[] | undefined };
+        return { control, field, id: control.dataset.id, prompt: control.parentElement!.innerText.trim() };
     });
     for (const control of Array.from(page.querySelectorAll<HTMLElement>(BLANK_QUESTION)).filter(rendered)) {
-        const inputs = Array.from(control.querySelectorAll<HTMLInputElement>("input[data-itemtype=input]")).filter(rendered);
-        if (!control.dataset.id || !inputs.length) throw new Error("当前填空题尚未加载完整。");
+        const inputs = Array.from(control.querySelectorAll<HTMLInputElement>("input[data-itemtype=input]"));
+        if (!control.dataset.id) throw new Error("当前填空题尚未加载完整。");
+        if (control.matches(PARAGRAPH_QUESTION)) {
+            const menu = page.querySelector<HTMLElement>(PARAGRAPH_MENU);
+            const trigger = control.querySelector<HTMLElement>('[data-itemtype="matching_click"]');
+            const marker = control.querySelector<HTMLElement>('[data-itemtype="sn"]');
+            const label = marker && sourceText(marker);
+            const statement = marker?.nextElementSibling as HTMLElement | undefined;
+            if (!menu || !trigger || !rendered(trigger) || !label || !statement || inputs.length !== 1) {
+                throw new Error("当前段落匹配题尚未加载完整。");
+            }
+            fields.push({ control, field: inputs[0], id: control.dataset.id + ":1",
+                prompt: label + " " + sourceText(statement), kind: "paragraph",
+                options: paragraphOptions(menu).map(({ number }) => number), matching: { menu, trigger, label } });
+            continue;
+        }
+        const visibleInputs = inputs.filter(rendered);
+        if (!visibleInputs.length) throw new Error("当前填空题尚未加载完整。");
         const options = control.closest(".ChooseBox") ? wordOptions(page.ownerDocument).map((option) => sourceText(option)) : undefined;
         if (options && !options.length) throw new Error("当前填空题的词库尚未加载完整。");
         const prompt = sourceText(control);
         const standalone = Boolean(prompt.replace(/\[blank \d+\]/g, "").trim());
-        for (const [index, field] of inputs.entries()) {
+        for (const [index, field] of visibleInputs.entries()) {
             const id = control.dataset.id + ":" + (index + 1);
             fields.push({ control, field, id,
                 prompt: standalone ? prompt + " — Fill blank " + (index + 1) + "." : "Fill [blank " + id + "] in the passage.",
@@ -157,13 +195,20 @@ export function readCourse(document: Document): CourseReading {
         .join("\n\n");
     const directions = Array.from(page.querySelectorAll<HTMLElement>(".direction")).map((direction) => sourceText(direction)).join("\n");
     const reusable = document.querySelector("#ChooseSheet")?.hasAttribute("data-multi");
-    const bank = fields.some((question) => question.options?.length)
+    const bank = fields.some((question) => question.kind === "blank" && question.options?.length)
         ? "Word bank (" + (reusable ? "options may repeat" : "use each option once") + "): " + wordOptions(document).map((option) => sourceText(option)).join("; ") : "";
+    const matching = fields.filter((question) => question.kind === "paragraph");
+    const numbered = matching.length ? Array.from(page.querySelectorAll<HTMLElement>(".part3submited .block_content .p > div"),
+        (paragraph) => sourceText(paragraph)) : [];
+    const paragraphLabels = new Set(numbered.map((paragraph) => /^Para\.\s*(\d+)\b/i.exec(paragraph)?.[1]));
+    if (matching.some((question) => question.options?.some((number) => !paragraphLabels.has(number)))) {
+        throw new Error("段落匹配题的编号正文尚未加载完整。");
+    }
     const passages = [...new Set(inputs.flatMap(({ control, kind }) => {
         const passage = kind === "blank" ? control.closest<HTMLElement>(".p.filling.choosebox_text") : null;
         return passage ? [passage] : [];
     }))].map((passage) => sourceText(passage, true)).join("\n");
-    const context = [scriptContext, directions, passages, bank].filter(Boolean).join("\n\n");
+    const context = [scriptContext, directions, numbered.join("\n"), passages, bank].filter(Boolean).join("\n\n");
     const hasNext = Boolean(nextControl(document));
     return { pageId: page.dataset.id!, context, questions: fields, hasNext,
         canAdvance: hasNext && fields.length === 0 &&
@@ -188,6 +233,20 @@ function optionMatches(option: string, answer: string): boolean {
     return Boolean(selection && selection[1] === label[1] && (!selection[2] || selection[2] === label[2]));
 }
 
+function clickOption(option: HTMLElement): void {
+    // Native pickers read textContent, including any translation markup added by other extensions.
+    const translated = Array.from(option.querySelectorAll<HTMLElement>(".immersive-translate-target-wrapper"))
+        .filter((node) => !node.parentElement?.closest(".immersive-translate-target-wrapper"));
+    const detached = translated.map((node) => {
+        const placeholder = option.ownerDocument.createComment("translation");
+        node.replaceWith(placeholder);
+        return { node, placeholder };
+    });
+    try { option.click(); } finally {
+        for (const { node, placeholder } of detached) placeholder.replaceWith(node);
+    }
+}
+
 export function fillCourse(document: Document, expected: CourseReading, answers: Answer[]): number {
     const reading = readCourse(document);
     if (JSON.stringify(reading.questions) !== JSON.stringify(expected.questions) ||
@@ -202,6 +261,13 @@ export function fillCourse(document: Document, expected: CourseReading, answers:
         if (!item || !field || field.disabled || field.value.trim() || !text.trim() ||
             (field.readOnly && !item.options)) {
             throw new Error("有答案无法写入空白输入框，请重新读取。");
+        }
+        const { matching } = item;
+        if (matching) {
+            const number = paragraphNumber(text);
+            const option = paragraphOptions(matching.menu).find((candidate) => candidate.number === number);
+            if (!option) throw new Error("AI 返回了不存在的段落编号，请重新生成。");
+            return { field, text, paragraph: { ...matching, ...option } };
         }
         let option: HTMLElement | undefined;
         if (item.options) {
@@ -219,29 +285,33 @@ export function fillCourse(document: Document, expected: CourseReading, answers:
             throw new Error("词库选项重复或已被其他题目使用，请重新生成。");
         }
     }
-    for (const { field, text, option } of writes) {
-        if (option) {
+    for (const { field, text, option, paragraph } of writes) {
+        if (paragraph) {
+            paragraph.trigger.click();
+            const title = paragraph.menu.parentElement?.querySelector<HTMLElement>("h6.unit_test_answersheet_tit");
+            if (!title || !sourceText(title).startsWith(paragraph.label + " ") || !rendered(paragraph.element)) {
+                throw new Error("段落选单未定位到当前陈述，请重新读取。");
+            }
+            clickOption(paragraph.element);
+            if (paragraphNumber(field.value) !== paragraph.number) {
+                throw new Error("段落编号未写入当前陈述，请重新读取。");
+            }
+        } else if (option) {
             // The picker listens to focus; the AI iframe can retain browser focus.
             field.dispatchEvent(new FocusEvent("focus"));
             const index = document.querySelector("#ChooseSheet .currentIndex")?.textContent?.trim();
             if (index !== field.dataset.index) throw new Error("词库未定位到当前空格，请重新读取。");
-            // The native picker reads textContent, so temporarily detach translated copies.
-            const translated = Array.from(option.querySelectorAll<HTMLElement>(".immersive-translate-target-wrapper"))
-                .filter((node) => !node.parentElement?.closest(".immersive-translate-target-wrapper"));
-            const detached = translated.map((node) => {
-                const placeholder = document.createComment("translation");
-                node.replaceWith(placeholder);
-                return { node, placeholder };
-            });
-            try { option.click(); } finally {
-                for (const { node, placeholder } of detached) placeholder.replaceWith(node);
-            }
+            clickOption(option);
             if (!field.value.trim()) throw new Error("词库选项未写入课件，请重新读取。");
         } else {
             field.value = text;
             field.dispatchEvent(new Event("input", { bubbles: true }));
             field.dispatchEvent(new Event("change", { bubbles: true }));
         }
+    }
+    if (writes.some(({ paragraph }) => paragraph)) {
+        const close = page.querySelector<HTMLElement>("#ChooseSheetClose");
+        if (close && rendered(close)) close.click();
     }
     return writes.length;
 }

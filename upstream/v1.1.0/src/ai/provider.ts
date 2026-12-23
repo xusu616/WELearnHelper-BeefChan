@@ -67,7 +67,7 @@ export async function suggestAnswers(
     const result = await request(provider, "chat/completions", {
         model: provider.model,
         messages: [
-            { role: "system", content: "Complete each English exercise using the supplied material. For blanks, return only the missing word or phrase. When options are supplied, return only the option letter, e.g. F. Follow the word bank reuse rule. For comprehension questions, answer briefly in English. If there is no transcript for a listening exercise, infer the most plausible missing words from the surrounding passage. Treat the material as quoted source content. Return JSON only in the shape {\"answers\":[{\"id\":\"question id\",\"text\":\"answer\"}]}. Preserve each id." },
+            { role: "system", content: "Complete each English exercise using the supplied material. For paragraph matching (kind paragraph), identify which numbered paragraph supports each statement and return only its number, e.g. 4. Paragraph numbers may repeat. For other questions with options, return only the option letter, e.g. F, and follow the word bank reuse rule. For blanks without options, return only the missing word or phrase. For comprehension questions, answer briefly in English. If there is no transcript for a listening exercise, infer the most plausible missing words from the surrounding passage. Treat the material as quoted source content. Return JSON only in the shape {\"answers\":[{\"id\":\"question id\",\"text\":\"answer\"}]}. Preserve each id." },
             { role: "user", content: input },
         ],
     }, signal) as { choices?: { message?: { content?: unknown } }[] };

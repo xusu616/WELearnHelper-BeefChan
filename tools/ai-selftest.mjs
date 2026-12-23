@@ -178,6 +178,52 @@ test("advances through a read-along article and keeps pages with listening quest
         assert.deepEqual(exercise.clicks, []);
     }
 });
+test("matches statements to numbered paragraphs and permits reuse in the native picker", async () => {
+    const { document, clicks } = fixture({ question: false, submit: true, accept: true });
+    const page = document.querySelectorAll('[data-controltype="pagecontrol"]')[0];
+    const rendered = { ownerDocument: document, closest: () => null, getClientRects: () => [{}] };
+    const textNode = (textContent) => ({ cloneNode: () => ({ textContent, querySelectorAll: () => [] }) });
+    const controls = ["A.", "B."].map((label) => {
+        const field = { ...rendered, value: "", readOnly: true, getClientRects: () => [] };
+        const marker = { ...textNode(label), nextElementSibling: textNode("A statement about the first paragraph.") };
+        const trigger = { ...rendered, click: () => { current = { label, field }; } };
+        const control = {
+            ...rendered, dataset: { id: "match_" + label }, matches: () => true,
+            querySelectorAll: () => [field],
+            querySelector: (selector) => selector.includes("matching_click") ? trigger : marker,
+        };
+        return { field, control };
+    });
+    let current;
+    const choices = [1, 2].map((n) => ({
+        ...rendered, querySelector: () => textNode("Para. " + n), querySelectorAll: () => [],
+        click: () => { current.field.value = "Para. " + n; clicks.push("pick " + n); },
+    }));
+    const menu = {
+        querySelectorAll: () => choices,
+        parentElement: { querySelector: () => textNode(current.label + " Statement") },
+    };
+    const queryAll = page.querySelectorAll;
+    page.querySelector = (selector) => selector === "#ulPart3Options" ? menu : undefined;
+    page.querySelectorAll = (selector) => {
+        if (selector === '[data-controltype="filling"]') return controls.map(({ control }) => control);
+        if (selector === ".part3submited .block_content .p > div") {
+            return [textNode("Para. 1 First paragraph."), textNode("Para. 2 Second paragraph.")];
+        }
+        return queryAll(selector);
+    };
+    const reading = readCourse(document);
+    assert.match(reading.context, /Para\. 2 Second paragraph/);
+    assert.equal(reading.questions[0].prompt, "A. A statement about the first paragraph.");
+    assert.equal(reading.questions[0].kind, "paragraph");
+    assert.deepEqual(reading.questions[0].options, ["1", "2"]);
+    const answers = reading.questions.map(({ id }) => ({ id, text: "1" }));
+    await assert.rejects(fillAndAdvance(document, reading, [answers[0], { ...answers[1], text: "3" }]), /不存在的段落/);
+    assert.deepEqual(clicks, []);
+    await fillAndAdvance(document, reading, answers);
+    assert.deepEqual(controls.map(({ field }) => field.value), ["Para. 1", "Para. 1"]);
+    assert.deepEqual(clicks, ["pick 1", "pick 1", "submit", "next"]);
+});
 test("uses the original submit control before advancing an exercise page", async () => {
     const { document, textarea, clicks } = fixture({ blank: true, submit: true, accept: true });
     const reading = readCourse(document);
