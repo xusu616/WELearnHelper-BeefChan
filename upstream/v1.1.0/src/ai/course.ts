@@ -59,17 +59,22 @@ function activePage(document: Document): HTMLElement {
     return page;
 }
 
+const PASSIVE_CONTROLS = new Set(["group", "video", "audio", "playmedia", "toggle", "showdialog", "none"]);
+const READING_CONTROLS = new Set([...PASSIVE_CONTROLS, "embeddedpagecontrol",
+    "gotoembeddedpage", "container", "openclose", "mirrorcmd"]);
+const ANSWER_FIELDS = 'input:not([type="hidden"]),textarea,select,[contenteditable="true"]';
+
+function hasExerciseControls(page: HTMLElement, passiveControls: ReadonlySet<string>): boolean {
+    return Array.from(page.querySelectorAll<HTMLElement>(ANSWER_FIELDS + ",[data-controltype]"))
+        .some((element) => rendered(element) && (element.matches(ANSWER_FIELDS) ||
+            !passiveControls.has(element.dataset.controltype ?? "")));
+}
+
 function readingPage(page: HTMLElement): boolean {
     const entries = Array.from(page.querySelectorAll<HTMLElement>(".wordslist > [data-controltype=gotoembeddedpage]"));
     const article = Array.from(page.querySelectorAll<HTMLElement>("article.textjustify"))
-        .some((element) => rendered(element) && Boolean(element.querySelector(".text_writer")));
-    const supportedControls = new Set(["group", "audio", "playmedia", "embeddedpagecontrol",
-        "gotoembeddedpage", "showdialog", "container", "openclose", "mirrorcmd"]);
-    const interactive = Array.from(page.querySelectorAll<HTMLElement>(
-        "input:not([type=hidden]),textarea,select,[contenteditable=true],[data-controltype]",
-    )).some((element) => rendered(element) &&
-        (!element.dataset.controltype || !supportedControls.has(element.dataset.controltype)));
-    return (entries.some(rendered) || article) && !interactive;
+        .some((element) => rendered(element) && Boolean(element.querySelector('.text_writer,[data-controltype="playmedia"]')));
+    return (entries.some(rendered) || article) && !hasExerciseControls(page, READING_CONTROLS);
 }
 
 export function skipReadingPage(document: Document, previousPage?: string): string | undefined {
@@ -159,17 +164,10 @@ export function readCourse(document: Document): CourseReading {
         return passage ? [passage] : [];
     }))].map((passage) => sourceText(passage, true)).join("\n");
     const context = [scriptContext, directions, passages, bank].filter(Boolean).join("\n\n");
-    // Limit next-step detection to an explicitly rendered lesson with no answer widgets.
-    const interactive = Array.from(page.querySelectorAll<HTMLElement>(
-        'input:not([type="hidden"]),textarea,select,[contenteditable="true"],[data-controltype]',
-    )).some((element) => {
-        const type = element.dataset.controltype;
-        return rendered(element) && (element.matches("input,textarea,select,[contenteditable]") ||
-            !["group", "video", "audio", "toggle", "showdialog", "none"].includes(type ?? ""));
-    });
     const hasNext = Boolean(nextControl(document));
     return { pageId: page.dataset.id!, context, questions: fields, hasNext,
-        canAdvance: fields.length === 0 && (!interactive || readingPage(page)) && hasNext };
+        canAdvance: hasNext && fields.length === 0 &&
+            (!hasExerciseControls(page, PASSIVE_CONTROLS) || readingPage(page)) };
 }
 
 export function advanceEmptyPage(document: Document, expectedPage: string): void {

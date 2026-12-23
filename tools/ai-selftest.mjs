@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { advanceEmptyPage, fillCourse, fillAndAdvance, skipReadingPage, isInterculturalCourse, readCourse } from "../upstream/v1.1.0/src/ai/course.ts";
 import { listModels, suggestAnswers } from "../upstream/v1.1.0/src/ai/provider.ts";
 
-function fixture({ question = true, unknown = false, vocabulary = false, article = false, blank = false, bank = false, submit = false, accept = false, confirm = undefined } = {}) {
+function fixture({ question = true, unknown = false, vocabulary = false, article = false, playback = false, blank = false, bank = false, submit = false, accept = false, confirm = undefined } = {}) {
     const clicks = [];
     const events = [];
     const layout = { visibility: "visible", pointerEvents: "auto" };
@@ -37,8 +37,11 @@ function fixture({ question = true, unknown = false, vocabulary = false, article
         cloneNode: () => ({ textContent: "The sky is [blank 1].", querySelectorAll: () => [] }),
     };
     const unknownControl = { ...control, dataset: { controltype: "future-quiz" } };
-    const entry = { ...rendered, dataset: { controltype: "gotoembeddedpage" } };
-    const body = { ...rendered, querySelector: () => ({}) };
+    const entry = { ...control, dataset: { controltype: "gotoembeddedpage" } };
+    const player = { ...control, dataset: { controltype: "playmedia" } };
+    const body = { ...rendered, querySelector: (selector) => playback && !selector.includes("playmedia") ? null : {} };
+    const controls = [vocabulary ? entry : null, playback ? player : null,
+        question ? (blank ? blankControl : control) : null, unknown ? unknownControl : null].filter(Boolean);
     const page = {
         ...rendered, dataset: { id: "course-page" },
         querySelectorAll: (selector) => selector === '[data-controltype="submit"]' ? (submit ? [submitButton] : [])
@@ -48,7 +51,7 @@ function fixture({ question = true, unknown = false, vocabulary = false, article
             : selector === "article.textjustify" ? (article ? [body] : [])
             : selector === ".wordslist > [data-controltype=gotoembeddedpage]"
             ? (vocabulary ? [entry] : []) : selector === '[data-controltype="fillinglong"]'
-            ? (question && !blank ? [control] : []) : (question ? [control] : unknown ? [unknownControl] : []),
+            ? (question && !blank ? [control] : []) : controls,
         getBoundingClientRect: () => ({ left: 0, right: 800 }),
     };
     const offscreen = { ...page, getBoundingClientRect: () => ({ left: 800, right: 1600 }) };
@@ -160,6 +163,20 @@ test("skips a known article view while retaining an article with a question", ()
     const exercise = fixture({ article: true });
     assert.equal(skipReadingPage(exercise.document), undefined);
     assert.deepEqual(exercise.clicks, []);
+});
+test("advances through a read-along article and keeps pages with listening questions", () => {
+    const article = fixture({ question: false, article: true, playback: true });
+    advanceEmptyPage(article.document, "course-page");
+    assert.equal(skipReadingPage(article.document), "course-page");
+    assert.deepEqual(article.clicks, ["next", "next"]);
+
+    const listening = fixture({ article: true, playback: true, blank: true });
+    const unknown = fixture({ question: false, article: true, playback: true, unknown: true });
+    for (const exercise of [listening, unknown]) {
+        assert.equal(readCourse(exercise.document).canAdvance, false);
+        assert.equal(skipReadingPage(exercise.document), undefined);
+        assert.deepEqual(exercise.clicks, []);
+    }
 });
 test("uses the original submit control before advancing an exercise page", async () => {
     const { document, textarea, clicks } = fixture({ blank: true, submit: true, accept: true });
