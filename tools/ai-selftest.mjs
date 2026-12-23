@@ -6,7 +6,7 @@ import { advanceEmptyPage, fillCourse, fillAndAdvance, skipReadingPage, isInterc
 import { listModels, suggestAnswers } from "../upstream/v1.1.0/src/ai/provider.ts";
 import { nextUnitEntry } from "../upstream/v1.1.0/src/ai/units.ts";
 
-function fixture({ question = true, unknown = false, vocabulary = false, article = false, playback = false, blank = false, bank = false, submit = false, accept = false, confirm = undefined, nextAvailable = true } = {}) {
+function fixture({ question = true, unknown = false, vocabulary = false, article = false, playback = false, blank = false, bank = false, submit = false, accept = false, confirm = undefined, nextAvailable = true, savedLabel = "尚未提交。" } = {}) {
     const clicks = [];
     const events = [];
     const layout = { visibility: "visible", pointerEvents: "auto" };
@@ -57,7 +57,7 @@ function fixture({ question = true, unknown = false, vocabulary = false, article
     };
     const offscreen = { ...page, getBoundingClientRect: () => ({ left: 800, right: 1600 }) };
     let dialogOpen = false;
-    const receipt = { textContent: "尚未提交。" };
+    const receipt = { textContent: savedLabel };
     const yes = { ...rendered, textContent: confirm?.button, click: () => {
         clicks.push("confirm"); dialogOpen = false; receipt.textContent = "已提交";
     } };
@@ -246,6 +246,12 @@ test("checks for an in-unit next button after submission unlocks navigation", as
         assert.deepEqual(await fillAndAdvance(page.document, reading, answers), { count: 1, advanced });
         assert.deepEqual(page.clicks, advanced ? ["submit", "next"] : ["submit"]);
     }
+});
+test("resumes from a saved warm-up whose receipt only shows the last answer time", async () => {
+    const { document, textarea, clicks } = fixture({ submit: true, savedLabel: "最新答题时间：2026-12-23 14:42:18" });
+    textarea.value = "An existing answer.";
+    assert.deepEqual(await fillAndAdvance(document, readCourse(document), []), { count: 0, advanced: true });
+    assert.deepEqual(clicks, ["next"]);
 });
 test("confirms either course submit prompt and advances only after its receipt", async () => {
     const previousObserver = globalThis.MutationObserver;

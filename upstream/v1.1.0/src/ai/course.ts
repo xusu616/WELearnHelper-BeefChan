@@ -324,7 +324,9 @@ export function fillCourse(document: Document, expected: CourseReading, answers:
 
 function submitted(info: HTMLElement): boolean {
     const text = info.textContent?.trim() ?? "";
-    return /(?:已提交|提交成功|答题正确率\s*[：:]\s*\d|提交次数\s*[：:]\s*[1-9])/.test(text) && !/(?:未提交|失败)/.test(text);
+    const hasReceipt = /(?:已提交|提交成功|答题正确率\s*[：:]\s*\d|提交次数\s*[：:]\s*[1-9])/.test(text) ||
+        /最新答题时间\s*[：:]\s*\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}/.test(text);
+    return hasReceipt && !/(?:未提交|失败)/.test(text);
 }
 
 function submitConfirmation(document: Document, expected: string): HTMLElement | undefined {
