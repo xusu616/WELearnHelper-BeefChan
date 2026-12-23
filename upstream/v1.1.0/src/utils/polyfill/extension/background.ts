@@ -46,8 +46,11 @@ async function handleContentMessage(
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type === "welearn-open-ai" && sender.id === chrome.runtime.id &&
         sender.tab?.id !== undefined && sender.url && isInterculturalCourse(new URL(sender.url))) {
-        sendResponse({ tabId: sender.tab.id });
-        return;
+        const tabId = sender.tab.id;
+        if (!message.restore) { sendResponse({ tabId }); return; }
+        const key = "welearnAiRun:" + tabId;
+        void chrome.storage.session.get(key).then((stored) => sendResponse(stored[key] ? { tabId } : null));
+        return true;
     }
     if (message?.extensionName !== "eocs-helper" || message.type !== "request") return;
     handleContentMessage(message, sender, sendResponse);
@@ -61,4 +64,8 @@ chrome.action.onClicked.addListener((tab) => {
     if (tab.id !== undefined) {
         void chrome.tabs.sendMessage(tab.id, { type: "welearn-ai-open-window" });
     }
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+    void chrome.storage.session.remove("welearnAiRun:" + tabId);
 });

@@ -13,6 +13,10 @@ const fetchModels = document.querySelector<HTMLButtonElement>("#load-models")!;
 const model = document.querySelector<HTMLSelectElement>("#model")!;
 const read = document.querySelector<HTMLButtonElement>("#read")!;
 const ask = document.querySelector<HTMLButtonElement>("#ask")!;
+const stop = document.querySelector<HTMLButtonElement>("#stop")!;
+const advanceEmptyKey = "welearnAiAdvanceEmpty";
+const runKey = "welearnAiRun:" + tabId;
+let running: AbortController | undefined;
 const advanceEmpty = document.querySelector<HTMLInputElement>("#advance-empty")!;
 const next = document.querySelector<HTMLButtonElement>("#next")!;
 const results = document.querySelector<HTMLDivElement>("#results")!;
@@ -31,6 +35,7 @@ function showStatus(message: string, error = false): void {
 function updateActions(): void {
     read.disabled = tabId <= 0 || !Number.isInteger(tabId);
     ask.disabled = !saved?.enabled.includes(model.value);
+    stop.hidden = !running;
     next.hidden = reading?.canAdvance !== true;
 }
 
@@ -75,7 +80,7 @@ async function run(operation: () => Promise<void>): Promise<void> {
     const controls = Array.from(document.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>(
         "input,button,select",
     ));
-    controls.forEach((control) => control.disabled = true);
+    controls.forEach((control) => { control.disabled = control !== stop; });
     try {
         await operation();
     } catch (error) {
@@ -153,29 +158,95 @@ read.addEventListener("click", () => void run(async () => {
         : reading.canAdvance ? "当前页无作答控件，可以进入下节。" : "当前页没有已适配的题目。");
 }));
 
-ask.addEventListener("click", () => void run(async () => {
-    if (!saved) return;
-    answers = [];
-    reading = undefined;
-    renderReading();
+async function waitForNextPage(previous: string, signal: AbortSignal): Promise<CourseReading> {
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+        signal.throwIfAborted();
+        try {
+            const current = await interact<CourseReading>({ type: "welearn-ai-read" });
+            if (current.pageId !== previous) return current;
+        } catch (error) {
+            if (!(error instanceof Error) || !/切页完成|Receiving end does not exist|message port closed/i.test(error.message)) throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 350));
+    }
+    throw new Error("课件没有进入下节，连续答题已停止。");
+}
+
+type RunSettings = { model: string; advanceEmpty: boolean };
+
+async function answerCourse(provider: Provider, settings: RunSettings, signal: AbortSignal) {
     showStatus("正在读取当前课件页…");
-    reading = await interact<CourseReading>({ type: "welearn-ai-read" });
-    renderReading();
-    if (reading.canAdvance) {
-        await interact({ type: "welearn-ai-next", pageId: reading.pageId });
-        showStatus("当前页无作答控件，已进入下节。");
-        return;
-    }
-    if (!reading.questions.length) throw new Error("当前页没有已适配的题目。");
-    if (reading.questions.some((question) => !question.filled)) {
-        showStatus("正在生成答案…");
-        answers = await suggestAnswers({ ...saved, model: model.value }, reading);
+    let current = await interact<CourseReading>({ type: "welearn-ai-read" });
+    while (!signal.aborted) {
+        reading = current;
+        answers = [];
         renderReading();
+        if (current.questions.length === 0) {
+            if (!current.canAdvance || !settings.advanceEmpty) {
+                showStatus(current.canAdvance ? "已停在无题页。" : "当前页没有已适配的题目，连续答题已停止。");
+                return;
+            }
+            await interact({ type: "welearn-ai-next", pageId: current.pageId });
+        } else {
+            if (current.questions.some((question) => !question.filled)) {
+                showStatus("正在生成 " + current.questions.filter((question) => !question.filled).length + " 道题的答案…");
+                answers = await suggestAnswers({ ...provider, model: settings.model }, current, signal);
+                renderReading();
+            }
+            signal.throwIfAborted();
+            showStatus("正在填写并确认提交…");
+            const count = await interact<number>({ type: "welearn-ai-complete", reading: current, answers });
+            showStatus("本节已处理 " + count + " 道空白题。");
+            if (!current.hasNext) return;
+        }
+        signal.throwIfAborted();
+        showStatus("等待下一节加载…");
+        current = await waitForNextPage(current.pageId, signal);
     }
-    showStatus("正在填入答案并等待课件保存…");
-    const count = await interact<number>({ type: "welearn-ai-complete", reading, answers });
-    showStatus("已处理 " + count + " 道空白题并点击下节。");
-}));
+}
+
+function start(settings: RunSettings, restore: boolean): void {
+    const provider = saved;
+    if (!provider?.enabled.includes(settings.model) || running || !tabId) return;
+    const controller = new AbortController();
+    running = controller;
+    stop.hidden = false;
+    void run(async () => {
+        try {
+            await navigator.locks.request(runKey, { signal: controller.signal }, async () => {
+                if (restore) {
+                    const cached = await chrome.storage.session.get(runKey);
+                    if (!cached[runKey]) return;
+                } else {
+                    await chrome.storage.session.set({ [runKey]: settings });
+                }
+                try {
+                    await answerCourse(provider, settings, controller.signal);
+                } finally {
+                    await chrome.storage.session.remove(runKey);
+                }
+            });
+        } catch (error) {
+            if (!controller.signal.aborted) throw error;
+            showStatus("已停止连续答题。");
+        } finally {
+            running = undefined;
+        }
+    });
+}
+
+ask.addEventListener("click", () => start({ model: model.value, advanceEmpty: advanceEmpty.checked }, false));
+stop.addEventListener("click", () => {
+    running?.abort();
+    void chrome.storage.session.remove(runKey);
+    void interact({ type: "welearn-ai-stop" }).catch(() => {});
+});
+
+advanceEmpty.addEventListener("change", () => {
+    void chrome.storage.local.set({ [advanceEmptyKey]: advanceEmpty.checked });
+});
+
 next.addEventListener("click", () => void run(async () => {
     await interact({ type: "welearn-ai-next", pageId: reading?.pageId });
     reading = undefined;
@@ -185,13 +256,20 @@ next.addEventListener("click", () => void run(async () => {
 }));
 
 void run(async () => {
-    saved = (await chrome.storage.local.get(PROVIDER_KEY))[PROVIDER_KEY] as Provider | undefined;
+    const stored = await chrome.storage.local.get([PROVIDER_KEY, advanceEmptyKey]);
+    advanceEmpty.checked = stored[advanceEmptyKey] !== false;
+    saved = stored[PROVIDER_KEY] as Provider | undefined;
     if (!saved) { document.querySelector<HTMLDetailsElement>("#model-settings")!.open = true; return; }
     base.value = saved.base;
     key.value = saved.key;
     catalog = { base: saved.base, key: saved.key, models: saved.available };
     renderModels(saved.available, saved.enabled);
     renderActiveModels(saved);
+    const active = (await chrome.storage.session.get(runKey))[runKey] as RunSettings | undefined;
+    if (active && parameters.get("embedded") === "1") {
+        model.value = active.model;
+        setTimeout(() => start(active, true), 0);
+    }
 });
 
 if (parameters.get("embedded") === "1") {

@@ -7,7 +7,7 @@ if (process.env.CRX && isInterculturalCourse(new URL(location.href))) {
     logger.info({ content: "本课件的填空题和长文本题可在「AI 答题」中读取。" });
     let skippedReading: string | undefined;
     setInterval(() => {
-        if (!store.userSettings.autoSolve) return;
+        if (!store.userSettings.autoSolve || document.querySelector("#welearn-ai-frame")) return;
         const skipped = skipReadingPage(document, skippedReading);
         if (skipped) skippedReading = skipped;
     }, 500);

@@ -17,6 +17,7 @@ export interface CourseReading {
     context: string;
     questions: CourseQuestion[];
     canAdvance: boolean;
+    hasNext: boolean;
 }
 
 export interface Answer {
@@ -91,11 +92,15 @@ function nextControl(document: Document): HTMLElement | undefined {
 
 const TRANSLATION = ".immersive-translate-target-wrapper,.immersive-translate-target-inner";
 
-function sourceText(element: HTMLElement): string {
+function sourceText(element: HTMLElement, identifyBlanks = false): string {
     const copy = element.cloneNode(true) as HTMLElement;
     copy.querySelectorAll(TRANSLATION + ",[data-itemtype=result],script,style").forEach((node) => node.remove());
+    const indices = new Map<string, number>();
     copy.querySelectorAll("textarea,input").forEach((field, index) => {
-        field.replaceWith(element.ownerDocument.createTextNode("[blank " + (index + 1) + "]"));
+        const id = identifyBlanks ? field.closest<HTMLElement>(BLANK_QUESTION)?.dataset.id : undefined;
+        const counter = id ? (indices.get(id) ?? 0) + 1 : index + 1;
+        if (id) indices.set(id, counter);
+        field.replaceWith(element.ownerDocument.createTextNode("[blank " + (id ? id + ":" : "") + counter + "]"));
     });
     return (copy.textContent ?? "").replace(/\s+/g, " ").trim();
 }
@@ -115,12 +120,15 @@ function courseFields(page: HTMLElement) {
     for (const control of Array.from(page.querySelectorAll<HTMLElement>(BLANK_QUESTION)).filter(rendered)) {
         const inputs = Array.from(control.querySelectorAll<HTMLInputElement>("input[data-itemtype=input]")).filter(rendered);
         if (!control.dataset.id || !inputs.length) throw new Error("当前填空题尚未加载完整。");
-        const options = control.closest(".ChooseBox") ? wordOptions(page.ownerDocument).map(sourceText) : undefined;
+        const options = control.closest(".ChooseBox") ? wordOptions(page.ownerDocument).map((option) => sourceText(option)) : undefined;
         if (options && !options.length) throw new Error("当前填空题的词库尚未加载完整。");
         const prompt = sourceText(control);
+        const standalone = Boolean(prompt.replace(/\[blank \d+\]/g, "").trim());
         for (const [index, field] of inputs.entries()) {
-            fields.push({ control, field, id: control.dataset.id + ":" + (index + 1),
-                prompt: prompt + " — Fill blank " + (index + 1) + ".", kind: "blank", options });
+            const id = control.dataset.id + ":" + (index + 1);
+            fields.push({ control, field, id,
+                prompt: standalone ? prompt + " — Fill blank " + (index + 1) + "." : "Fill [blank " + id + "] in the passage.",
+                kind: "blank", options });
         }
     }
     return fields;
@@ -142,11 +150,15 @@ export function readCourse(document: Document): CourseReading {
         .map((script) => (script.textContent ?? "").replace(/\s+/g, " ").trim())
         .filter((text) => /[A-Za-z]/.test(text))
         .join("\n\n");
-    const directions = Array.from(page.querySelectorAll<HTMLElement>(".direction")).map(sourceText).join("\n");
+    const directions = Array.from(page.querySelectorAll<HTMLElement>(".direction")).map((direction) => sourceText(direction)).join("\n");
     const reusable = document.querySelector("#ChooseSheet")?.hasAttribute("data-multi");
     const bank = fields.some((question) => question.options?.length)
-        ? "Word bank (" + (reusable ? "options may repeat" : "use each option once") + "): " + wordOptions(document).map(sourceText).join("; ") : "";
-    const context = [scriptContext, directions, bank].filter(Boolean).join("\n\n");
+        ? "Word bank (" + (reusable ? "options may repeat" : "use each option once") + "): " + wordOptions(document).map((option) => sourceText(option)).join("; ") : "";
+    const passages = [...new Set(inputs.flatMap(({ control, kind }) => {
+        const passage = kind === "blank" ? control.closest<HTMLElement>(".p.filling.choosebox_text") : null;
+        return passage ? [passage] : [];
+    }))].map((passage) => sourceText(passage, true)).join("\n");
+    const context = [scriptContext, directions, passages, bank].filter(Boolean).join("\n\n");
     // Limit next-step detection to an explicitly rendered lesson with no answer widgets.
     const interactive = Array.from(page.querySelectorAll<HTMLElement>(
         'input:not([type="hidden"]),textarea,select,[contenteditable="true"],[data-controltype]',
@@ -155,8 +167,9 @@ export function readCourse(document: Document): CourseReading {
         return rendered(element) && (element.matches("input,textarea,select,[contenteditable]") ||
             !["group", "video", "audio", "toggle", "showdialog", "none"].includes(type ?? ""));
     });
-    return { pageId: page.dataset.id!, context, questions: fields,
-        canAdvance: fields.length === 0 && (!interactive || readingPage(page)) && Boolean(nextControl(document)) };
+    const hasNext = Boolean(nextControl(document));
+    return { pageId: page.dataset.id!, context, questions: fields, hasNext,
+        canAdvance: fields.length === 0 && (!interactive || readingPage(page)) && hasNext };
 }
 
 export function advanceEmptyPage(document: Document, expectedPage: string): void {
@@ -240,40 +253,51 @@ function submitted(info: HTMLElement): boolean {
     return /(?:已提交|提交成功|答题正确率\s*[：:]\s*\d|提交次数\s*[：:]\s*[1-9])/.test(text) && !/(?:未提交|失败)/.test(text);
 }
 
-function waitForSubmission(page: HTMLElement, info: HTMLElement, confirmation: string | undefined): Promise<void> {
+function submitConfirmation(document: Document, expected: string): HTMLElement | undefined {
+    const buttons = Array.from(document.querySelectorAll<HTMLElement>(".layui-layer-dialog")).flatMap((dialog) => {
+        const message = dialog.querySelector(".layui-layer-content")?.textContent?.trim() ?? "";
+        const button = dialog.querySelector<HTMLElement>(".layui-layer-btn0");
+        return rendered(dialog) && (message === expected || message.includes("提交")) &&
+            button && rendered(button) && /^(是|确定|确认)$/.test(button.textContent?.trim() ?? "") ? [button] : [];
+    });
+    return buttons.length === 1 ? buttons[0] : undefined;
+}
+
+function waitForSubmission(page: HTMLElement, info: HTMLElement, confirmation: string | undefined, signal?: AbortSignal): Promise<void> {
     if (submitted(info)) return Promise.resolve();
     const document = page.ownerDocument;
-    const confirmationOpen = () => Boolean(confirmation && Array.from(document.querySelectorAll<HTMLElement>(
-        ".layui-layer-dialog .layui-layer-content",
-    )).some((dialog) => rendered(dialog) && dialog.textContent?.trim() === confirmation.trim()));
-
+    const expected = confirmation?.trim() || "您确定现在提交吗？";
     return new Promise((resolve, reject) => {
-        let timer: ReturnType<typeof setTimeout> | undefined;
+        let confirmed = false;
         const observer = new MutationObserver(check);
+        const timer = setTimeout(() => finish(new Error("尚未确认课件已保存答案，已停留在当前节。")), 10000);
+        const abort = () => finish(new Error("已停止连续答题。"));
+        function finish(error?: Error) {
+            clearTimeout(timer);
+            observer.disconnect();
+            signal?.removeEventListener("abort", abort);
+            if (error) reject(error);
+            else resolve();
+        }
         function check() {
-            if (page.contains(info) && submitted(info)) {
-                clearTimeout(timer);
-                observer.disconnect();
-                resolve();
-            } else if (confirmationOpen()) {
-                clearTimeout(timer);
-                timer = undefined;
-            } else if (timer === undefined) {
-                timer = setTimeout(() => {
-                    observer.disconnect();
-                    reject(new Error("尚未确认课件已保存答案，已停留在当前节。"));
-                }, 10000);
-            }
+            if (signal?.aborted) return abort();
+            if (page.contains(info) && submitted(info)) return finish();
+            if (confirmed) return;
+            const yes = submitConfirmation(document, expected);
+            if (!yes) return;
+            confirmed = true;
+            yes.click();
         }
         observer.observe(document.body, { childList: true, subtree: true, characterData: true,
             attributes: true, attributeFilter: ["style", "class", "hidden"] });
+        signal?.addEventListener("abort", abort, { once: true });
         check();
     });
 }
 
-export async function fillAndAdvance(document: Document, expected: CourseReading, answers: Answer[]): Promise<number> {
+export async function fillAndAdvance(document: Document, expected: CourseReading, answers: Answer[], signal?: AbortSignal): Promise<number> {
+    signal?.throwIfAborted();
     const next = nextControl(document);
-    if (!next) throw new Error("当前课件的下节按钮不可用。");
     const pending = expected.questions.filter((question) => !question.filled);
     if (!expected.questions.length || answers.length !== pending.length ||
         pending.some((question) => answers.filter((answer) => answer.id === question.id).length !== 1)) {
@@ -300,12 +324,14 @@ export async function fillAndAdvance(document: Document, expected: CourseReading
         throw new Error("填写后课件状态已变化，请重新读取。");
     }
     if (submit && !alreadySubmitted) {
-        submit.click();
-        await waitForSubmission(page, receipt, submit.dataset.confirm);
+        const confirm = submit.dataset.confirm?.trim() || "您确定现在提交吗？";
+        if (!submitConfirmation(document, confirm)) submit.click();
+        await waitForSubmission(page, receipt, confirm, signal);
     }
+    signal?.throwIfAborted();
     if (activePage(document) !== page || nextControl(document) !== next) {
         throw new Error("课件已切换，请重新读取。");
     }
-    next.click();
+    next?.click();
     return count;
 }

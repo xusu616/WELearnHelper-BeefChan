@@ -25,10 +25,11 @@
             <label>模型 <select id="model"></select></label>
             <div class="actions">
                 <button id="read" type="button" disabled>读取当前页</button>
-                <button id="ask" class="primary" type="button" disabled>答题并进入下节</button>
+                <button id="ask" class="primary" type="button" disabled>开始连续答题</button>
+                <button id="stop" type="button" hidden>停止</button>
                 <button id="next" type="button" hidden>下节</button>
             </div>
-            <label class="check"><input id="advance-empty" type="checkbox">无题时自动进入下节</label>
+            <label class="check"><input id="advance-empty" type="checkbox" checked>无题时自动进入下节</label>
             <p id="status" role="status"></p>
             <div id="results"></div>
         </section>

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { advanceEmptyPage, fillCourse, fillAndAdvance, skipReadingPage, isInterculturalCourse, readCourse } from "../upstream/v1.1.0/src/ai/course.ts";
 import { listModels, suggestAnswers } from "../upstream/v1.1.0/src/ai/provider.ts";
 
-function fixture({ question = true, unknown = false, vocabulary = false, article = false, blank = false, bank = false, submit = false, accept = false } = {}) {
+function fixture({ question = true, unknown = false, vocabulary = false, article = false, blank = false, bank = false, submit = false, accept = false, confirm = undefined } = {}) {
     const clicks = [];
     const events = [];
     const layout = { visibility: "visible", pointerEvents: "auto" };
@@ -52,9 +52,15 @@ function fixture({ question = true, unknown = false, vocabulary = false, article
         getBoundingClientRect: () => ({ left: 0, right: 800 }),
     };
     const offscreen = { ...page, getBoundingClientRect: () => ({ left: 800, right: 1600 }) };
+    let dialogOpen = false;
     const receipt = { textContent: "尚未提交。" };
-    const submitButton = { ...rendered, dataset: {}, matches: () => false, click: () => {
+    const yes = { ...rendered, textContent: confirm?.button, click: () => {
+        clicks.push("confirm"); dialogOpen = false; receipt.textContent = "已提交";
+    } };
+    const dialog = { ...rendered, querySelector: (selector) => selector === ".layui-layer-btn0" ? yes : { textContent: confirm.message } };
+    const submitButton = { ...rendered, dataset: { confirm: "习题答案只能提交一次，您确定现在提交吗？" }, matches: () => false, click: () => {
         clicks.push("submit");
+        dialogOpen = Boolean(confirm);
         if (accept) receipt.textContent = "首次答题正确率：100%";
     } };
     const next = { ...rendered, textContent: "下节", matches: () => false, click: () => clicks.push("next") };
@@ -62,12 +68,15 @@ function fixture({ question = true, unknown = false, vocabulary = false, article
         cloneNode: () => ({ textContent: "A. blue", querySelectorAll: () => [] }),
         click: () => { textarea.value = "A. blue"; events.push("native-choice"); } };
     const document = {
+        body: {},
         readyState: "complete", documentElement: { clientWidth: 800 }, defaultView: frame,
         querySelector: (selector) => selector.endsWith(".currentIndex") ? { textContent: activeIndex } : null,
-        querySelectorAll: (selector) => selector === "#ChooseSheet .ChooseSheet_cell > li" ? (bank ? [option] : [])
+        querySelectorAll: (selector) => selector === ".layui-layer-dialog" ? (dialogOpen ? [dialog] : [])
+            : selector === "#ChooseSheet .ChooseSheet_cell > li" ? (bank ? [option] : [])
             : selector.startsWith("footer") ? [next] : [page, offscreen],
     };
     page.ownerDocument = document;
+    page.contains = (node) => node === receipt;
     return { document, textarea, events, clicks };
 }
 
@@ -160,6 +169,31 @@ test("uses the original submit control before advancing an exercise page", async
     await fillAndAdvance(document, reading, [{ id: "blank_1:1", text: "blue" }]);
     assert.equal(textarea.value, "blue");
     assert.deepEqual(clicks, ["submit", "next"]);
+});
+test("confirms either course submit prompt and advances only after its receipt", async () => {
+    const previousObserver = globalThis.MutationObserver;
+    let check;
+    globalThis.MutationObserver = class {
+        constructor(callback) { check = callback; }
+        observe() {}
+        disconnect() {}
+    };
+    try {
+        for (const confirm of [
+            { message: "习题答案只能提交一次，您确定现在提交吗？", button: "是" },
+            { message: "您确定现在提交吗？", button: "确定" },
+        ]) {
+            const { document, clicks } = fixture({ blank: true, submit: true, confirm });
+            const running = fillAndAdvance(document, readCourse(document), [{ id: "blank_1:1", text: "blue" }]);
+            assert.deepEqual(clicks, ["submit", "confirm"]);
+            check();
+            await running;
+            assert.deepEqual(clicks, ["submit", "confirm", "next"]);
+        }
+    } finally {
+        if (previousObserver) globalThis.MutationObserver = previousObserver;
+        else delete globalThis.MutationObserver;
+    }
 });
 test("limits the course adapter to matching WE Learn courseware", () => {
     const source = "https://centercourseware.sflep.com/Intercultural%20Communication-An%20Integrated%20English%20Course%202/unit_01/main2.html";
