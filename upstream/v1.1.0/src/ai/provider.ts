@@ -58,6 +58,9 @@ export async function suggestAnswers(
 ): Promise<Answer[]> {
     const questions = reading.questions.filter((question) => !question.filled)
         .map(({ id, prompt, kind, options }) => ({ id, prompt, kind, options }));
+    if (questions.length && questions.every((question) => question.kind === "audio-tf")) {
+        return questions.map(({ id }) => ({ id, text: "F" }));
+    }
     if (!questions.length || !provider.enabled.includes(provider.model)) {
         throw new Error("请先勾选模型，并读取包含未答题目的课件页。");
     }

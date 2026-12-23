@@ -11,7 +11,7 @@ export interface CourseQuestion {
     prompt: string;
     filled: boolean;
     value?: string;
-    kind?: "blank" | "paragraph" | "choice" | "ordering";
+    kind?: "blank" | "paragraph" | "choice" | "ordering" | "audio-tf";
     options?: string[];
 }
 
@@ -187,6 +187,9 @@ function courseFields(page: HTMLElement) {
 }
 
 function courseChoices(page: HTMLElement) {
+    const audio = page.querySelectorAll('audio,[data-controltype="audio"]').length > 0;
+    const listening = Array.from(page.querySelectorAll<HTMLElement>(".direction"))
+        .some((element) => /\blisten\b/i.test(sourceText(element)));
     return Array.from(page.querySelectorAll<HTMLElement>(CHOICE_QUESTION)).filter(rendered).map((control) => {
         const stem = control.querySelector<HTMLElement>('[data-itemtype="stem"]');
         const options = Array.from(control.querySelectorAll<HTMLElement>('[data-itemtype="options"] > li'));
@@ -196,7 +199,8 @@ function courseChoices(page: HTMLElement) {
             throw new Error("当前单选题结构尚未适配或未加载完整。");
         }
         const labels = options.map((option) => sourceText(option));
-        if (labels.some((label) => !/^[A-Z]\.\s*\S/i.test(label))) {
+        const trueFalse = labels.length === 2 && labels.includes("T") && labels.includes("F");
+        if (!trueFalse && labels.some((label) => !/^[A-Z]\.\s*\S/i.test(label))) {
             throw new Error("当前单选题的选项编号未加载完整。");
         }
         const targets = Array.from(stem.querySelectorAll<HTMLElement>("span,u,em,strong"))
@@ -204,7 +208,8 @@ function courseChoices(page: HTMLElement) {
             .map((element) => sourceText(element)).filter(Boolean);
         const prompt = sourceText(stem) + (targets.length ? "\nMarked words: " + [...new Set(targets)].join(", ") : "");
         const value = selected.length ? /^[A-Z]/i.exec(sourceText(selected[0]))![0].toUpperCase() : "";
-        const question: CourseQuestion = { id: control.dataset.id, prompt, kind: "choice",
+        const question: CourseQuestion = { id: control.dataset.id, prompt,
+            kind: trueFalse && audio && listening ? "audio-tf" : "choice",
             options: labels, filled: Boolean(value), value };
         return { control, options, question };
     });

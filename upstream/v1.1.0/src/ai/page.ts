@@ -191,7 +191,10 @@ async function answerCourse(provider: Provider, settings: RunSettings, signal: A
             if (current.hasNext) await interact({ type: "welearn-ai-next", pageId: current.pageId });
         } else {
             if (current.questions.some((question) => !question.filled)) {
-                showStatus("正在生成 " + current.questions.filter((question) => !question.filled).length + " 道题的答案…");
+                const pending = current.questions.filter((question) => !question.filled);
+                showStatus(pending.every((question) => question.kind === "audio-tf")
+                    ? "音频判断题按设置全部选择 F。"
+                    : "正在生成 " + pending.length + " 道题的答案…");
                 answers = await suggestAnswers({ ...provider, model: settings.model }, current, signal);
                 renderReading();
             }
