@@ -16,7 +16,20 @@ function fixture({ question = true, unknown = false, vocabulary = false, article
         getClientRects: () => [{}],
         ownerDocument: { defaultView: frame },
     };
-    const transcript = { textContent: "A short transcript.", getClientRects: () => [] };
+    const source = (text) => ({
+        text, translation: "",
+        get innerText() { return this.text + " " + this.translation; },
+        get textContent() { return this.innerText; },
+        cloneNode() {
+            let translation = this.translation;
+            return {
+                get textContent() { return text + " " + translation; },
+                querySelectorAll: (selector) => selector.includes(".immersive-translate-target-wrapper") && translation
+                    ? [{ remove: () => { translation = ""; } }] : [],
+            };
+        },
+    });
+    const transcript = source("A short transcript.");
     const block = { querySelectorAll: () => [transcript] };
     let activeIndex = "";
     const textarea = {
@@ -26,7 +39,7 @@ function fixture({ question = true, unknown = false, vocabulary = false, article
     };
     const control = {
         ...rendered, dataset: { id: "warmingup_1", controltype: "fillinglong" },
-        parentElement: { innerText: "What does the dialogue show?" },
+        parentElement: source("What does the dialogue show?"),
         querySelector: () => textarea,
         closest: (selector) => selector === ".block_content" ? block : null,
         matches: () => false,
@@ -83,7 +96,7 @@ function fixture({ question = true, unknown = false, vocabulary = false, article
     };
     page.ownerDocument = document;
     page.contains = (node) => node === receipt;
-    return { document, textarea, events, clicks };
+    return { document, textarea, events, clicks, prompt: control.parentElement, transcript };
 }
 
 test("reads the active slide and fills a blank question after review", () => {
@@ -96,6 +109,16 @@ test("reads the active slide and fills a blank question after review", () => {
     assert.equal(textarea.value, "An example answer.");
     assert.deepEqual(events, ["input", "change"]);
     assert.throws(() => fillCourse(document, reading, [{ id: "warmingup_1", text: "Overwrite." }]), /已变化/);
+});
+
+test("ignores translations inserted into a long question and its transcript between reading and writing", () => {
+    const { document, textarea, prompt, transcript } = fixture();
+    const reading = readCourse(document);
+    prompt.translation = "对话说明了什么？";
+    transcript.translation = "简短的对话文本。";
+    assert.deepEqual(readCourse(document), reading);
+    assert.equal(fillCourse(document, reading, [{ id: "warmingup_1", text: "An answer." }]), 1);
+    assert.equal(textarea.value, "An answer.");
 });
 
 test("reads and fills an ordinary text blank with stable field identity", async () => {

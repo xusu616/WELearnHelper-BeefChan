@@ -148,7 +148,7 @@ function courseFields(page: HTMLElement) {
     const fields: CourseField[] = Array.from(page.querySelectorAll<HTMLElement>(LONG_QUESTION)).filter(rendered).map((control) => {
         const field = control.querySelector("textarea");
         if (!control.dataset.id || !field || !rendered(field)) throw new Error("当前长文本题尚未加载完整。");
-        return { control, field, id: control.dataset.id, prompt: control.parentElement!.innerText.trim() };
+        return { control, field, id: control.dataset.id, prompt: sourceText(control.parentElement!) };
     });
     for (const control of Array.from(page.querySelectorAll<HTMLElement>(BLANK_QUESTION)).filter(rendered)) {
         const inputs = Array.from(control.querySelectorAll<HTMLInputElement>("input[data-itemtype=input]"));
@@ -196,7 +196,7 @@ export function readCourse(document: Document): CourseReading {
     const scriptContext = [...new Set(inputs.map(({ control }) => control.closest<HTMLElement>(".block_content")))]
         .flatMap((block) => block ? Array.from(block.querySelectorAll<HTMLElement>(".script_content")) : [])
         // Script is a collapsible transcript attached to this question block.
-        .map((script) => (script.textContent ?? "").replace(/\s+/g, " ").trim())
+        .map((script) => sourceText(script))
         .filter((text) => /[A-Za-z]/.test(text))
         .join("\n\n");
     const directions = Array.from(page.querySelectorAll<HTMLElement>(".direction")).map((direction) => sourceText(direction)).join("\n");
